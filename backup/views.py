@@ -225,7 +225,10 @@ def view_backup_config_change(request):
     })
 
 
+@login_required()
 def view_debug_run_backups(request):
+    if not UserAcl.objects.filter(user=request.user, user_level__gte=40).exists():
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     data = {
         'backup_count': 0,
     }

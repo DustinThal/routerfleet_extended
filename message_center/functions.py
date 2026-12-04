@@ -137,13 +137,23 @@ def send_notification_message(message: Message):
     
     url = ''
     method = 'GET'
+    params = None
     headers = {}
     data = None
 
     if message.channel.channel_type == 'callmebot':
-        url = f'https://api.callmebot.com/whatsapp.php?phone={message.channel.destination}&text={message.message}&apikey={message.channel.token}'
+        url = 'https://api.callmebot.com/whatsapp.php'
+        params = {
+            'phone': message.channel.destination,
+            'text': message.message,
+            'apikey': message.channel.token,
+        }
     elif message.channel.channel_type == 'telegram':
-        url = f'https://api.telegram.org/bot{message.channel.token}/sendMessage?chat_id={message.channel.destination}&text={message.message}'
+        url = f'https://api.telegram.org/bot{message.channel.token}/sendMessage'
+        params = {
+            'chat_id': message.channel.destination,
+            'text': message.message,
+        }
     elif message.channel.channel_type == 'ntfy':
         url = f'https://ntfy.sh/{message.channel.destination}'
         method = 'POST'
@@ -155,22 +165,29 @@ def send_notification_message(message: Message):
         message_response['error_message'] = 'Failed to send message: Invalid channel type'
         message_response['error_status_code'] = 0
 
+    def without_secret(text):
+        """The channel token must not end up in the message history."""
+        text = str(text or '')
+        if message.channel.token:
+            text = text.replace(message.channel.token, '********')
+        return text
+
     if message_response['status'] == 'pending':
         try:
             if method == 'GET':
-                response = requests.get(url)
+                response = requests.get(url, params=params, timeout=10)
             elif method == 'POST':
-                response = requests.post(url, data=data, headers=headers)
+                response = requests.post(url, data=data, headers=headers, timeout=10)
             
             if response.status_code == 200:
                 message_response['status'] = 'sent'
             else:
                 message_response['status'] = 'failed'
-                message_response['error_message'] = response.text
+                message_response['error_message'] = without_secret(response.text)
                 message_response['error_status_code'] = response.status_code
         except Exception as e:
             message_response['status'] = 'failed'
-            message_response['error_message'] = f'Failed to send message: Request exception {str(e)}'
+            message_response['error_message'] = f'Failed to send message: Request exception {without_secret(e)}'
             message_response['error_status_code'] = 0
 
     if message_response['status'] == 'sent':

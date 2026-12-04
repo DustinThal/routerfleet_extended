@@ -32,6 +32,9 @@ class BackupProfileForm(forms.ModelForm):
         super(BackupProfileForm, self).__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.form_method = 'post'
+        # A negative retention would delete every backup of that kind
+        for field in ('daily_retention', 'weekly_retention', 'monthly_retention', 'instant_retention'):
+            self.fields[field].min_value = 1
         if self.instance.pk and self.instance.name != 'default':
             delete_html = "<a href='javascript:void(0)' class='btn btn-outline-danger' data-command='delete' onclick='openCommandDialog(this)'>Delete</a>"
         else:

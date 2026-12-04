@@ -427,6 +427,10 @@
                 }
             });
         }
+        function escapeHtml(text) {
+            return $('<div>').text(text).html();
+        }
+
         function updateRouterStatuses(routerList) {
             for (var uuid in routerList) {
                 var router = routerList[uuid];
@@ -448,7 +452,7 @@
                             $(document).Toasts('create', {
                                 class: router.online ? 'bg-success' : 'bg-danger',
                                 title: 'Host status updated',
-                                body: 'Host ' + router.name + ' is now ' + newStatus,
+                                body: 'Host ' + escapeHtml(router.name) + ' is now ' + newStatus,
                                 delay: 10000,
                                 autohide: true
                             });
@@ -909,7 +913,7 @@ $(document).ready(function() {
                    $(document).Toasts('create', {
                         class: 'bg-danger',
                         title: 'Error',
-                        body: 'Error: ' + xhr.responseJSON.error,
+                        body: 'Error: ' + escapeHtml((xhr.responseJSON && xhr.responseJSON.error) || ('Request failed (' + xhr.status + ')')),
                         delay: 10000,
                         autohide: true
                    });
@@ -947,7 +951,7 @@ $(document).ready(function() {
                          $(document).Toasts('create', {
                               class: 'bg-success',
                               title: 'Backup Started',
-                              body: 'Backup started for:<br>' + successRouters.join('<br>'),
+                              body: 'Backup started for:<br>' + successRouters.map(escapeHtml).join('<br>'),
                               delay: 10000,
                               autohide: true
                          });
@@ -957,7 +961,7 @@ $(document).ready(function() {
                          $(document).Toasts('create', {
                               class: 'bg-danger',
                               title: 'Backup Errors',
-                              body: 'Problems:<br>' + errorMessages.join('<br>'),
+                              body: 'Problems:<br>' + errorMessages.map(escapeHtml).join('<br>'),
                               delay: 10000,
                               autohide: true
                          });
@@ -969,7 +973,7 @@ $(document).ready(function() {
                    $(document).Toasts('create', {
                         class: 'bg-danger',
                         title: 'Error',
-                        body: 'Error: ' + xhr.responseJSON.error,
+                        body: 'Error: ' + escapeHtml((xhr.responseJSON && xhr.responseJSON.error) || ('Request failed (' + xhr.status + ')')),
                         delay: 10000,
                         autohide: true
                    });

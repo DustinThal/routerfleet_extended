@@ -28,6 +28,8 @@ class CommandForm(forms.ModelForm):
             'A command with a verification executes its payload once, its attempts at verifying '
             'are bounded by the verify timeout instead.'
         )
+        # 0 would reject the task before its first attempt
+        self.fields['max_retry'].min_value = 1
 
         if self.instance.pk:
             back_url = f'/fleet_commander/command/details/?uuid={self.instance.uuid}'

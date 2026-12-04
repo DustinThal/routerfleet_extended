@@ -355,23 +355,22 @@ def execute_command_task(task):
 
             task.command_payload = variant.payload
             task.verify_context = get_verification_context(router)
+            if verification_enabled:
+                # Claim the payload before it runs. If this process dies during
+                # the download or the install, the next run must only verify,
+                # not send the payload a second time to the device.
+                task.payload_executed = True
             # The status is deliberately not written here. If the task was
             # stopped while the context was being read, writing the in-memory
             # "pending" back would resurrect it and the payload would go out.
             task.save(update_fields=['started_at', 'retry_count', 'command_variant',
-                                     'command_payload', 'verify_context'])
+                                     'command_payload', 'verify_context', 'payload_executed'])
             if task_aborted(task):
                 return
 
             ssh_client = connect_to_ssh(
                 router.address, router.port, router.username, router.password, router.ssh_key
             )
-
-            if verification_enabled:
-                # The payload is executed once, a later attempt only verifies the
-                # result. This keeps an update from running twice on a device
-                # that reboots while it is being updated.
-                task.payload_executed = True
 
             payload_lines = variant.payload.strip().splitlines()
             all_stdout = []

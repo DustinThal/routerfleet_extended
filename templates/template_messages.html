@@ -8,9 +8,9 @@
                 {% if message.tags %}
                 class: 'bg-{{ message.tags }}',
                 {% endif %}
-                title: parts[0],
-                subtitle: '{{ message.tags }}',
-                body: parts[1],
+                title: $('<div>').text(parts[0]).html(),
+                subtitle: $('<div>').text('{{ message.tags }}').html(),
+                body: $('<div>').text(parts[1]).html(),
                 delay: 10000, 
                 autohide: true, 
             });
@@ -19,8 +19,8 @@
                 {% if message.tags %}
                 class: 'bg-{{ message.tags }}',
                 {% endif %}
-                subtitle: '{{ message.tags }}',
-                body: parts[0],
+                subtitle: $('<div>').text('{{ message.tags }}').html(),
+                body: $('<div>').text(parts[0]).html(),
                 delay: 10000, 
                 autohide: true, 
             });
@@ -36,7 +36,7 @@
                 $(document).Toasts('create', {
                     class: 'bg-danger', 
                     title: 'Error!',
-                    body: '{{ error|escapejs }}',
+                    body: $('<div>').text('{{ error|escapejs }}').html(),
                     delay: 10000, 
                     autohide: true, 
                 });

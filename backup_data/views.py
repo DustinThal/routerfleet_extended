@@ -235,14 +235,15 @@ def view_cron_perform_backup_tasks(request):
         backup.task_lock = None
         backup.save(update_fields=["task_lock"])
 
-        if backup.router.backup_profile.backup_interval >= 60:
+        profile = backup.router.backup_profile
+        if profile and profile.backup_interval >= 60:
             break
         else:
             if timezone.now() - execution_start_time > timedelta(seconds=max_execution_time):
                 break
             else:
-                if backup.router.backup_profile.backup_interval > 0:
-                    time.sleep(backup.router.backup_profile.backup_interval)
+                if profile and profile.backup_interval > 0:
+                    time.sleep(profile.backup_interval)
                 if timezone.now() - execution_start_time > timedelta(seconds=max_execution_time):
                     break
 

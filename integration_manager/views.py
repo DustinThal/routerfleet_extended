@@ -9,6 +9,8 @@ from user_manager.models import UserAcl
 
 @login_required()
 def view_wireguard_webadmin_launcher(request):
+    if not UserAcl.objects.filter(user=request.user, user_level__gte=50).exists():
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     context = {
         'page_title': 'WireGuard WebAdmin Launcher',
         'wireguard_integration': ExternalIntegration.objects.filter(name='wireguard_webadmin', integration_type='wireguard_webadmin').first()
@@ -18,13 +20,15 @@ def view_wireguard_webadmin_launcher(request):
 
 @login_required()
 def view_launch_wireguard_webadmin(request):
+    if not UserAcl.objects.filter(user=request.user, user_level__gte=50).exists():
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     wireguard_integration = get_object_or_404(ExternalIntegration, name='wireguard_webadmin', integration_type='wireguard_webadmin')
     api_url = f"{wireguard_integration.integration_url}/api/routerfleet_get_user_token/"
     api_url += f"?key={wireguard_integration.token}"
     api_url += f"&username={request.user.username}&action=login"
     api_url += f"&default_user_level={wireguard_integration.wireguard_webadmin_default_user_level}"
     try:
-        api_response = requests.get(api_url)
+        api_response = requests.get(api_url, timeout=10)
     except:
         messages.warning(request, 'Error connecting to API')
         return redirect('/wireguard_webadmin/')

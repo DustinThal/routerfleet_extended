@@ -7,10 +7,30 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.conf import settings
 from routerfleet_tools.models import WebadminSettings
+from user_manager.models import UserAcl
+
+
+def monitoring_authorized(request, min_level=0, state_change=False):
+    """Who may use the monitoring endpoints.
+
+    The monitoring container has no account and sends the installation key.
+    A browser session is accepted as well, but a state change needs an operator
+    level and a POST: a Viewer must not be able to mark devices offline (which
+    suppresses their scheduled backups), and a GET must stay safe from CSRF.
+    """
+    if request.GET.get('key') == settings.MONITORING_KEY:
+        return True
+    if not request.user.is_authenticated:
+        return False
+    if state_change and request.method != 'POST':
+        return False
+    if min_level <= 0:
+        return True
+    return UserAcl.objects.filter(user=request.user, user_level__gte=min_level).exists()
 
 
 def view_router_config_timestamp(request):
-    if not request.user.is_authenticated and request.GET.get('key') != settings.MONITORING_KEY:
+    if not monitoring_authorized(request):
         return JsonResponse({'error': 'Not authenticated'}, status=403)
     webadmin_settings, _ = WebadminSettings.objects.get_or_create(name='webadmin_settings')
     if not webadmin_settings.router_config_last_updated:
@@ -21,7 +41,7 @@ def view_router_config_timestamp(request):
 
 
 def view_router_last_status_change(request):
-    if not request.user.is_authenticated and request.GET.get('key') != settings.MONITORING_KEY:
+    if not monitoring_authorized(request):
         return JsonResponse({'error': 'Not authenticated'}, status=403)
     last_router_status_change = RouterStatus.objects.filter(last_status_change__isnull=False).order_by('-last_status_change').first()
     if last_router_status_change:
@@ -32,7 +52,7 @@ def view_router_last_status_change(request):
 
 
 def view_export_router_list(request):
-    if not request.user.is_authenticated and request.GET.get('key') != settings.MONITORING_KEY:
+    if not monitoring_authorized(request):
         return JsonResponse({'error': 'Not authenticated'}, status=403)
     webadmin_settings, _ = WebadminSettings.objects.get_or_create(name='webadmin_settings')
     # Not updating the monitoring last run here, as this view is also used on the dashboard
@@ -62,7 +82,7 @@ def view_export_router_list(request):
 
 
 def view_update_router_status(request):
-    if not request.user.is_authenticated and request.GET.get('key') != settings.MONITORING_KEY:
+    if not monitoring_authorized(request, min_level=20, state_change=True):
         return JsonResponse({'error': 'Not authenticated'}, status=403)
     router = Router.objects.get(uuid=request.GET.get('uuid'))
     new_status = request.GET.get('status')
