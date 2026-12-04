@@ -200,19 +200,36 @@
         return prompt("Please type 'abort' to proceed.");
     }
 
+    function postAbort(url, confirmation) {
+        var form = document.createElement('form');
+        form.method = 'POST';
+        form.action = url;
+        var fields = {
+            csrfmiddlewaretoken: '{{ csrf_token }}',
+            confirmation: confirmation
+        };
+        for (var name in fields) {
+            var input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = name;
+            input.value = fields[name];
+            form.appendChild(input);
+        }
+        document.body.appendChild(form);
+        form.submit();
+    }
+
     function abortJob(uuid) {
         var confirmation = abortPrompt();
         if (confirmation !== null) {
-            window.location.href = "/fleet_commander/job/abort/?uuid=" + uuid +
-                "&confirmation=" + encodeURIComponent(confirmation);
+            postAbort("/fleet_commander/job/abort/?uuid=" + uuid, confirmation);
         }
     }
 
     function abortTask(uuid) {
         var confirmation = abortPrompt();
         if (confirmation !== null) {
-            window.location.href = "/fleet_commander/task/abort/?uuid=" + uuid +
-                "&confirmation=" + encodeURIComponent(confirmation);
+            postAbort("/fleet_commander/task/abort/?uuid=" + uuid, confirmation);
         }
     }
 </script>

@@ -115,9 +115,10 @@
                                         <li class="list-group-item">
                                             <b>Instant Backup</b>
                                             <span class="float-right">
-                                    <a href="/router/create_instant_backup/?uuid={{ router.uuid }}">
-                                        Backup now
-                                    </a>
+                                    <form method="post" action="/router/create_instant_backup/?uuid={{ router.uuid }}" class="d-inline">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn btn-link p-0 align-baseline">Backup now</button>
+                                    </form>
                                 </span>
                                         </li>
                                     {% endif %}
@@ -143,7 +144,11 @@
                                         <i class="far fa-clock" title="Fetching router information on next cron"></i>
 
                                     {% else %}
-                                        <a href="/router/manage/?uuid={{ router.uuid }}&action=refresh_information" ><i class="fas fa-sync"></i></a>
+                                        <form method="post" action="/router/manage/?uuid={{ router.uuid }}" class="d-inline">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="action" value="refresh_information">
+                                            <button type="submit" class="btn btn-link p-0 align-baseline" title="Refresh router information"><i class="fas fa-sync"></i></button>
+                                        </form>
                                     {% endif %}
                             </div>
                             <div class="card-body row">

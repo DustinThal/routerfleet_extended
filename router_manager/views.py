@@ -11,6 +11,7 @@ from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from audit_log.bulk import collect
 from backup.models import BackupProfile
@@ -234,7 +235,7 @@ def view_manage_router(request):
             webadmin_settings.router_config_last_updated = timezone.now()
             webadmin_settings.save()
             return redirect('router_list')
-        elif request.GET.get('action') == 'refresh_information':
+        elif request.method == 'POST' and request.POST.get('action') == 'refresh_information':
             router_information, created = RouterInformation.objects.get_or_create(router=router)
             router_information.next_retry = None
             router_information.retry_count = 0
@@ -310,8 +311,8 @@ def view_manage_router_group(request):
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     if request.GET.get('uuid'):
         router_group = get_object_or_404(RouterGroup, uuid=request.GET.get('uuid'))
-        if request.GET.get('action') == 'delete':
-            if request.GET.get('confirmation') == 'delete':
+        if request.method == 'POST' and request.POST.get('action') == 'delete':
+            if request.POST.get('confirmation') == 'delete':
                 router_group.delete()
                 messages.success(request, 'Router Group deleted successfully')
                 return redirect('router_group_list')
@@ -353,8 +354,8 @@ def view_manage_sshkey(request):
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     if request.GET.get('uuid'):
         sshkey = get_object_or_404(SSHKey, uuid=request.GET.get('uuid'))
-        if request.GET.get('action') == 'delete':
-            if request.GET.get('confirmation') == 'delete':
+        if request.method == 'POST' and request.POST.get('action') == 'delete':
+            if request.POST.get('confirmation') == 'delete':
                 sshkey.delete()
                 messages.success(request, 'SSH Key deleted successfully')
                 return redirect('ssh_keys_list')
@@ -408,6 +409,7 @@ def create_instant_backup(router):
 
 
 @login_required()
+@require_POST
 def view_create_instant_backup_task(request):
     if not UserAcl.objects.filter(user=request.user, user_level__gte=20).exists():
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})

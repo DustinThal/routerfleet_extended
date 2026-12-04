@@ -36,8 +36,8 @@ def view_manage_backup_profile(request):
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     if request.GET.get('uuid'):
         backup_profile = get_object_or_404(BackupProfile, uuid=request.GET.get('uuid'))
-        if request.GET.get('action') == 'delete':
-            if request.GET.get('confirmation') == 'delete':
+        if request.method == 'POST' and request.POST.get('action') == 'delete':
+            if request.POST.get('confirmation') == 'delete':
                 if backup_profile.name == 'default':
                     messages.warning(request, 'Backup profile not deleted|Default profile cannot be deleted')
                     return redirect('backup_profile_list')

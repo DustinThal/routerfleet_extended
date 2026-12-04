@@ -7,6 +7,7 @@ from django.db.models import Q, ProtectedError
 from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from audit_log.bulk import suspend
 from router_manager.models import Router
@@ -132,8 +133,8 @@ def view_manage_command(request):
 
     if request.GET.get('uuid'):
         command = get_object_or_404(Command, uuid=request.GET.get('uuid'))
-        if request.GET.get('action') == 'delete':
-            if request.GET.get('confirmation') == 'delete':
+        if request.method == 'POST' and request.POST.get('action') == 'delete':
+            if request.POST.get('confirmation') == 'delete':
                 try:
                     command.delete()
                     messages.success(request, 'Command deleted successfully')
@@ -310,8 +311,8 @@ def view_manage_command_variant(request):
     if request.GET.get('uuid'):
         variant = get_object_or_404(CommandVariant, uuid=request.GET.get('uuid'))
         command = variant.command
-        if request.GET.get('action') == 'delete':
-            if request.GET.get('confirmation') == 'delete':
+        if request.method == 'POST' and request.POST.get('action') == 'delete':
+            if request.POST.get('confirmation') == 'delete':
                 variant.delete()
                 messages.success(request, 'Variant deleted successfully')
             else:
@@ -386,8 +387,8 @@ def view_manage_command_schedule(request):
     if request.GET.get('uuid'):
         schedule = get_object_or_404(CommandSchedule, uuid=request.GET.get('uuid'))
         command = schedule.command
-        if request.GET.get('action') == 'delete':
-            if request.GET.get('confirmation') == 'delete':
+        if request.method == 'POST' and request.POST.get('action') == 'delete':
+            if request.POST.get('confirmation') == 'delete':
                 # The tasks a schedule has created are rows of their own and the
                 # cron goes on performing them, so removing the schedule stops
                 # them first - otherwise the command still goes out after it
@@ -570,7 +571,7 @@ ABORT_CONFIRMATION = 'abort'
 
 
 def abort_confirmed(request):
-    return request.GET.get('confirmation') == ABORT_CONFIRMATION
+    return request.POST.get('confirmation') == ABORT_CONFIRMATION
 
 
 def stopped_message(count):
@@ -586,6 +587,7 @@ def stopped_message(count):
 
 
 @login_required()
+@require_POST
 def view_abort_command_task(request):
     if not UserAcl.objects.filter(user=request.user, user_level__gte=20).exists():
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
@@ -605,6 +607,7 @@ def view_abort_command_task(request):
 
 
 @login_required()
+@require_POST
 def view_abort_command_job(request):
     if not UserAcl.objects.filter(user=request.user, user_level__gte=20).exists():
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})

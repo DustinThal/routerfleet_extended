@@ -197,8 +197,22 @@
     function abortTask(uuid) {
         var confirmation = prompt("Please type 'abort' to proceed.");
         if (confirmation !== null) {
-            window.location.href = "/fleet_commander/task/abort/?uuid=" + uuid +
-                "&confirmation=" + encodeURIComponent(confirmation);
+            var form = document.createElement('form');
+            form.method = 'POST';
+            form.action = "/fleet_commander/task/abort/?uuid=" + uuid;
+            var fields = {
+                csrfmiddlewaretoken: '{{ csrf_token }}',
+                confirmation: confirmation
+            };
+            for (var name in fields) {
+                var input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = name;
+                input.value = fields[name];
+                form.appendChild(input);
+            }
+            document.body.appendChild(form);
+            form.submit();
         }
     }
 </script>

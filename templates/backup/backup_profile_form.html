@@ -26,11 +26,25 @@
 
     <script>
         function openCommandDialog(element) {
-            var command = element.getAttribute('data-command');
             var confirmation = prompt("{% if delete_confirmation_message %}{{ delete_confirmation_message }}{% else %}Please type 'delete' to proceed.{% endif %}");
             if (confirmation) {
-                var url = "?uuid={{ instance.uuid }}&action=delete&confirmation=" + encodeURIComponent(confirmation);
-                window.location.href = url;
+                var form = document.createElement('form');
+                form.method = 'POST';
+                form.action = '?uuid={{ instance.uuid }}';
+                var fields = {
+                    csrfmiddlewaretoken: '{{ csrf_token }}',
+                    action: 'delete',
+                    confirmation: confirmation
+                };
+                for (var name in fields) {
+                    var input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = name;
+                    input.value = fields[name];
+                    form.appendChild(input);
+                }
+                document.body.appendChild(form);
+                form.submit();
             }
         }
     </script>
