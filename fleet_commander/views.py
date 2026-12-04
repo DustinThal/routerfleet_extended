@@ -57,22 +57,25 @@ def create_default_commands():
         CommandVariant.objects.create(
             command=new_command, router_type=router_type, enabled=True,
             # The download is a step of its own, so a missing update file is
-            # visible in the output instead of only failing the install
-            payload='/system/package/update/set channel=long-term\n'
-                    '/system/package/update/check-for-updates\n'
+            # visible in the output instead of only failing the install.
+            # The menu path is written with spaces, not with slashes: RouterOS 6
+            # does not accept the slash form for a command, and a variant is per
+            # router type, so it has to be the form both 6 and 7 understand.
+            payload='/system package update set channel=long-term\n'
+                    '/system package update check-for-updates\n'
                     ':delay 5s\n'
                     # The version to install depends on the channel that was just
                     # set, so the router has to report it: the version known to
                     # RouterFleet belongs to the channel from before
-                    ':put ("expected-version=" . [/system/package/update/get latest-version])\n'
-                    '/system/package/update/download\n'
-                    '/system/package/update/install',
+                    ':put ("expected-version=" . [/system package update get latest-version])\n'
+                    '/system package update download\n'
+                    '/system package update install',
             # The install reboots the router, so the only reliable proof is the
             # version it reports once it is back online. The print and the
             # explicit line both write the version the same way, so the
             # expectation matches either of them
-            verify_payload='/system/package/update/print\n'
-                           ':put ("installed-version: " . [/system/resource/get version])',
+            verify_payload='/system package update print\n'
+                           ':put ("installed-version: " . [/system resource get version])',
             verify_expect='installed-version: {{ expected_version }}',
         )
     return

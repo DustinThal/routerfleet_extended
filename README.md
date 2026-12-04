@@ -32,18 +32,20 @@ The command details page shows the verification of every variant, the job detail
 
 ### Update commands that survive a channel change
 
-The shipped update command changes the update channel (`/system/package/update/set channel=long-term`). The version RouterFleet has stored for a router was read while that router was still on its **old** channel, so comparing the installed version against it reported a perfectly successful update as failed.
+The shipped update command changes the update channel (`/system package update set channel=long-term`). The version RouterFleet has stored for a router was read while that router was still on its **old** channel, so comparing the installed version against it reported a perfectly successful update as failed.
 
 The update payload therefore reports the version the router offers **after** the channel was set:
 
 ```
-/system/package/update/set channel=long-term
-/system/package/update/check-for-updates
+/system package update set channel=long-term
+/system package update check-for-updates
 :delay 5s
-:put ("expected-version=" . [/system/package/update/get latest-version])
-/system/package/update/download
-/system/package/update/install
+:put ("expected-version=" . [/system package update get latest-version])
+/system package update download
+/system package update install
 ```
+
+The menu path is written with spaces rather than slashes. RouterOS 6 reads the slash form of a command as a menu path and answers `expected command name`, so the slash form only worked on RouterOS 7; the space form works on both, and a variant belongs to a router type rather than to an OS version. Existing update payloads are rewritten by migration `0013`.
 
 with the expectation `installed-version: {{ expected_version }}`. A payload that does not report an expected version fails right away with a hint how to add the line.
 
