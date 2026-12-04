@@ -12,7 +12,8 @@ from router_manager.models import Router
 from routerlib.decorators import cron_endpoint
 from user_manager.models import UserAcl
 from .command_functions import build_verification_expectations, create_jobs_from_schedules, \
-    execute_command_task, create_manual_job, abort_command_task, abort_tasks_of_schedule
+    execute_command_task, create_manual_job, abort_command_task, abort_tasks_of_schedule, \
+    abort_tasks_of_command, abort_tasks_of_variant
 from .forms import CommandForm, CommandVariantForm, CommandScheduleForm, CommandExecuteForm, \
     ScheduleDefaultsForm
 from .models import Command, CommandVariant, CommandSchedule, CommandJob, CommandTask, \
@@ -133,10 +134,22 @@ def view_manage_command(request):
     else:
         command = None
 
+    # Read before the form is built, like the switch of a schedule: binding
+    # fills the instance in from the request.
+    was_enabled = bool(command and command.enabled)
+
     form = CommandForm(request.POST or None, instance=command)
     if form.is_valid():
         saved = form.save()
-        messages.success(request, 'Command saved successfully')
+
+        stopped = 0
+        if was_enabled and not saved.enabled:
+            # Turning a command off has to stop the work it has already handed
+            # out, not only keep the schedules from making more of it.
+            stopped = abort_tasks_of_command(
+                saved, request.user, f'Command switched off by {request.user.username}')
+
+        messages.success(request, 'Command saved successfully' + stopped_message(stopped))
         if command:
             return redirect(f'/fleet_commander/command/details/?uuid={saved.uuid}')
         else:
@@ -295,10 +308,21 @@ def view_manage_command_variant(request):
         variant = None
         command = get_object_or_404(Command, uuid=request.GET.get('command_uuid'))
 
+    # Read before the form is built, as the switch is filled in from the request
+    was_enabled = bool(variant and variant.enabled)
+
     form = CommandVariantForm(request.POST or None, instance=variant, command=command)
     if form.is_valid():
-        form.save()
-        messages.success(request, 'Variant saved successfully')
+        saved = form.save()
+
+        stopped = 0
+        if was_enabled and not saved.enabled:
+            # A variant that is switched off must not reach a device through a
+            # task that was queued while it was still on.
+            stopped = abort_tasks_of_variant(
+                saved, request.user, f'Variant switched off by {request.user.username}')
+
+        messages.success(request, 'Variant saved successfully' + stopped_message(stopped))
         return redirect(f'/fleet_commander/command/details/?uuid={command.uuid}')
 
     form_description_content = '''
@@ -377,11 +401,16 @@ def view_manage_command_schedule(request):
         saved.update_next_run()
 
         stopped = 0
-        if was_enabled and not saved.enabled:
-            # Switching a schedule off is meant to stop it, and what it has
-            # already dispatched is still on its way to the devices
-            stopped = abort_tasks_of_schedule(
-                saved, request.user, f'Schedule switched off by {request.user.username}')
+        if schedule and schedule.pk:
+            # Any change to a schedule also takes back the run it has already
+            # handed out. That run belongs to the configuration from before the
+            # change, and leaving it pending was what made an edit look like it
+            # had triggered the schedule.
+            if was_enabled and not saved.enabled:
+                reason = f'Schedule switched off by {request.user.username}'
+            else:
+                reason = f'Schedule changed by {request.user.username}'
+            stopped = abort_tasks_of_schedule(saved, request.user, reason)
 
         messages.success(request, 'Schedule saved successfully' + stopped_message(stopped))
         return redirect(f'/fleet_commander/command/details/?uuid={command.uuid}')

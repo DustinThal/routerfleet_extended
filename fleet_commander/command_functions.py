@@ -201,16 +201,36 @@ def abort_command_task(task, user=None, reason=None):
     The reason replaces the plain "aborted by" line where the caller knows more
     than that somebody pressed a button - a schedule that was switched off, for
     instance, which is worth telling apart from a job that was stopped by hand.
+
+    The status is changed with a conditional update instead of save(). The
+    executor is a different process and may have read the same task a moment
+    earlier; a save() would write its stale "pending" back over this abort.
     """
-    if task.status != 'pending':
+    message = reason or (f'Aborted by {user.username}' if user else 'Aborted')
+    now = timezone.now()
+    updated = CommandTask.objects.filter(pk=task.pk, status='pending').update(
+        status='aborted', next_retry=None, finished_at=now, error_message=message,
+    )
+    if not updated:
         return False
 
+    # Keep the instance the caller holds in step with the database. The
+    # executor does not use this instance, it asks the database again.
     task.status = 'aborted'
     task.next_retry = None
-    task.finished_at = timezone.now()
-    task.error_message = reason or (f'Aborted by {user.username}' if user else 'Aborted')
-    task.save()
+    task.finished_at = now
+    task.error_message = message
+    task.job.update_counters()
     return True
+
+
+def abort_command_tasks(tasks, user=None, reason=None):
+    """Stops a queryset of pending tasks. Returns the count."""
+    stopped = 0
+    for task in tasks:
+        if abort_command_task(task, user, reason):
+            stopped += 1
+    return stopped
 
 
 def abort_tasks_of_schedule(schedule, user=None, reason=None):
@@ -227,20 +247,44 @@ def abort_tasks_of_schedule(schedule, user=None, reason=None):
         # schedule at all - every job that was started by hand
         return 0
 
-    stopped = 0
-    touched_jobs = set()
-    for task in CommandTask.objects.filter(job__schedule=schedule, status='pending'):
-        if abort_command_task(task, user, reason):
-            stopped += 1
-            touched_jobs.add(task.job_id)
+    return abort_command_tasks(
+        CommandTask.objects.filter(job__schedule=schedule, status='pending'),
+        user, reason,
+    )
 
-    # A job whose last pending task just went away is finished now, and the
-    # counters are what the job list shows. Only the jobs that were touched:
-    # a schedule that has run a hundred times has a hundred jobs behind it.
-    for job in CommandJob.objects.filter(pk__in=touched_jobs):
-        job.update_counters()
 
-    return stopped
+def abort_tasks_of_command(command, user=None, reason=None):
+    """Stops what a command has already dispatched. Returns the count.
+
+    Disabling a command is meant to stop it as well, not only to keep the next
+    schedule from making a job. Work that a schedule has already handed out is
+    still pending and would otherwise go to the devices after the switch was
+    turned off.
+    """
+    return abort_command_tasks(
+        CommandTask.objects.filter(job__command=command, status='pending'),
+        user, reason,
+    )
+
+
+def abort_tasks_of_variant(variant, user=None, reason=None):
+    """Stops pending tasks that would run the given variant. Returns the count.
+
+    A task keeps the variant it was created with, or resolves one by router type
+    when it runs. Both are stopped here: a variant that was switched off must not
+    go out through work that was queued before.
+    """
+    from django.db.models import Q
+
+    return abort_command_tasks(
+        CommandTask.objects.filter(
+            Q(command_variant=variant)
+            | Q(command_variant__isnull=True, router__router_type=variant.router_type),
+            job__command=variant.command,
+            status='pending',
+        ),
+        user, reason,
+    )
 
 
 def execute_command_task(task):
@@ -251,7 +295,15 @@ def execute_command_task(task):
         # Stopped while it was waiting for its next run
         return
 
+    if not command.enabled:
+        # The command was switched off after this task was queued. Work that is
+        # still pending must not go out just because it was created earlier.
+        abort_command_task(task, reason=f'Command "{command.name}" is disabled')
+        return
+
     if not router:
+        if task_aborted(task):
+            return
         task.status = 'error'
         task.error_message = 'Router no longer exists'
         task.finished_at = timezone.now()
@@ -266,9 +318,13 @@ def execute_command_task(task):
     last_exit_code = 0
     try:
         task.started_at = task.started_at or timezone.now()
-        task.status = 'pending'
 
         variant = task.command_variant
+        if variant and not variant.enabled:
+            # The variant was switched off after this task was queued
+            abort_command_task(
+                task, reason=f'Variant for router type "{variant.router_type}" is disabled')
+            return
         if not variant:
             try:
                 variant = CommandVariant.objects.get(
@@ -289,6 +345,8 @@ def execute_command_task(task):
             # verify timeout instead of max_retry.
             task.retry_count += 1
             if task.retry_count > command.max_retry:
+                if task_aborted(task):
+                    return
                 task.status = 'error'
                 task.error_message = task.error_message or 'Max retries reached'
                 task.finished_at = timezone.now()
@@ -297,8 +355,13 @@ def execute_command_task(task):
 
             task.command_payload = variant.payload
             task.verify_context = get_verification_context(router)
-            task.save(update_fields=['started_at', 'status', 'retry_count', 'command_variant',
+            # The status is deliberately not written here. If the task was
+            # stopped while the context was being read, writing the in-memory
+            # "pending" back would resurrect it and the payload would go out.
+            task.save(update_fields=['started_at', 'retry_count', 'command_variant',
                                      'command_payload', 'verify_context'])
+            if task_aborted(task):
+                return
 
             ssh_client = connect_to_ssh(
                 router.address, router.port, router.username, router.password, router.ssh_key

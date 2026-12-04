@@ -131,11 +131,22 @@ class CommandSchedule(models.Model):
 
     @property
     def calculate_next_run(self):
-        if not self.enabled or self.repeat_interval <= 0:
+        if not self.enabled:
             return None
 
         now = timezone.now()
         base = self.start_at if self.start_at else now
+
+        if self.repeat_interval <= 0:
+            # A single run happens at start_at and has no next run afterwards.
+            # The row is created with a start in the future, but an installation
+            # that was down at that moment must not keep it due forever: the
+            # missed run is consumed the same way a performed one is.
+            if self.last_run and self.last_run >= base:
+                return None
+            if self.last_missed and self.last_missed >= base:
+                return None
+            return base
 
         if base <= now:
             delta = now - base
@@ -255,7 +266,7 @@ class ScheduleDefaults(models.Model):
     every command. Only a schedule that is created gets them: one that already
     exists keeps its own values, whatever is set here afterwards.
     """
-    name = models.CharField(max_length=16, default='schedule_defaults', unique=True)
+    name = models.CharField(max_length=32, default='schedule_defaults', unique=True)
 
     # The time of day a new schedule starts at. The day is the next one this time
     # comes around, so a new schedule starts at the next maintenance window
