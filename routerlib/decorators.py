@@ -1,5 +1,7 @@
+import hmac
 from functools import wraps
 
+from django.conf import settings
 from django.http import JsonResponse
 
 
@@ -26,6 +28,17 @@ def cron_endpoint(view):
             # Answered the way a path that does not exist is answered, so the
             # reply says nothing about what is there
             return JsonResponse({'error': 'Not found'}, status=404)
+
+        expected_secret = getattr(settings, 'CRON_SECRET', '')
+        if expected_secret:
+            # The scheduler container sends the installation's shared secret.
+            # It is a real authentication on top of the network isolation, so a
+            # published port or a compromised neighbouring container is not
+            # enough to make the installation perform work.
+            received_secret = request.META.get('HTTP_X_CRON_SECRET', '')
+            if not hmac.compare_digest(str(received_secret), str(expected_secret)):
+                return JsonResponse({'error': 'Not found'}, status=404)
+
         return view(request, *args, **kwargs)
 
     return wrapper

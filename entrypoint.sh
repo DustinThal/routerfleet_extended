@@ -100,6 +100,24 @@ if [ ! -s "$SETUP_TOKEN_FILE" ]; then
     echo "Setup token for the first administrator (not needed afterwards): $(cat "$SETUP_TOKEN_FILE")"
 fi
 
+# Shared secret between the scheduler container and the application. The cron
+# endpoints are not reachable through nginx, but the secret means that a
+# published application port or another container on the network is not enough
+# to trigger backups, commands or message delivery.
+CRON_SECRET_FILE="/app_secrets/cron_secret"
+if [ ! -s "$CRON_SECRET_FILE" ]; then
+    if ! cat /proc/sys/kernel/random/uuid > "$CRON_SECRET_FILE"; then
+        echo "ERROR: Could not create $CRON_SECRET_FILE. Exiting."
+        exit 1
+    fi
+    chmod 600 "$CRON_SECRET_FILE"
+fi
+CRON_SECRET_VALUE=$(tr -d '\r\n' < "$CRON_SECRET_FILE")
+if [ -z "$CRON_SECRET_VALUE" ]; then
+    echo "ERROR: $CRON_SECRET_FILE is empty or unreadable. Exiting."
+    exit 1
+fi
+
 SERVER_HOSTNAME=$(echo $SERVER_ADDRESS | cut -d ':' -f 1)
 
 cat > $PRODUCTION_SETTINGS_FILE <<EOL
@@ -114,6 +132,7 @@ ALLOWED_HOSTS = ['routerfleet', 'localhost', '127.0.0.1', '[::1]', '$SERVER_HOST
 CSRF_TRUSTED_ORIGINS = ['http://routerfleet', 'https://$SERVER_ADDRESS', 'http://$SERVER_ADDRESS', 'https://localhost', 'http://localhost', 'https://127.0.0.1', 'http://127.0.0.1']
 SECRET_KEY = '$SECRET_KEY_VALUE'
 SETUP_TOKEN_FILE = '$SETUP_TOKEN_FILE'
+CRON_SECRET = '$CRON_SECRET_VALUE'
 $DATABASES_CONFIG
 EOL
 

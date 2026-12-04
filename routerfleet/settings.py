@@ -162,6 +162,7 @@ from routerfleet.production_settings import *
 # HTTP setup sets HTTPS_REDIRECT_POLICY=never and must keep working with plain
 # cookies, otherwise nobody can log in over http://.
 HTTPS_REDIRECT_POLICY = os.environ.get('HTTPS_REDIRECT_POLICY', 'always')
+HSTS_ENABLED = os.environ.get('HSTS_ENABLED', 'false').lower() == 'true'
 
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = 'same-origin'
@@ -176,6 +177,11 @@ if HTTPS_REDIRECT_POLICY != 'never':
 if not DEBUG and HTTPS_REDIRECT_POLICY != 'never':
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+else:
+    SESSION_COOKIE_SECURE = False
+    CSRF_COOKIE_SECURE = False
+
+if HSTS_ENABLED and not DEBUG and HTTPS_REDIRECT_POLICY != 'never':
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True

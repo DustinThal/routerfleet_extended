@@ -1,4 +1,4 @@
-FROM nginx:alpine
+FROM nginx:1.31-alpine
 RUN apk --no-cache add openssl
 COPY nginx_entrypoint.sh /nginx_entrypoint.sh
 COPY virtualhost.conf /etc/nginx/virtualhost.conf.disabled

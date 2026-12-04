@@ -2,11 +2,14 @@ services:
   routerfleet:
     container_name: routerfleet
     restart: unless-stopped
-    image: ghcr.io/dustinthal/routerfleet:latest
+    build:
+      context: .
+    image: routerfleet:local
     environment:
       - SERVER_ADDRESS=${SERVER_ADDRESS}
       - DEBUG_MODE=${DEBUG_MODE}
       - HTTPS_REDIRECT_POLICY=${HTTPS_REDIRECT_POLICY}
+      - HSTS_ENABLED=${HSTS_ENABLED}
       - DATABASE_ENGINE=${DATABASE_ENGINE}
       - POSTGRES_HOST=${POSTGRES_HOST}
       - POSTGRES_PORT=${POSTGRES_PORT}
@@ -22,34 +25,54 @@ services:
       - static_volume:/app_static_files/
       - app_secrets:/app_secrets/
     command: /bin/bash /app/init.sh
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/accounts/login/')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
 
   routerfleet-cron:
     container_name: routerfleet-cron
     restart: unless-stopped
-    image: ghcr.io/dustinthal/routerfleet-cron:latest
+    build:
+      context: ./containers/cron
+      dockerfile: Dockerfile-cron
+    image: routerfleet-cron:local
     environment:
       - TZ=${TIMEZONE}
+    volumes:
+      - app_secrets:/app_secrets:ro
     depends_on:
-      - routerfleet
+      routerfleet:
+        condition: service_healthy
 
   routerfleet-monitoring:
     container_name: routerfleet-monitoring
     restart: unless-stopped
-    image: ghcr.io/dustinthal/routerfleet-monitoring:latest
+    build:
+      context: ./containers/monitoring
+      dockerfile: Dockerfile-monitoring
+    image: routerfleet-monitoring:local
     environment:
       - TZ=${TIMEZONE}
     volumes:
       - app_secrets:/app_secrets/
     depends_on:
-      - routerfleet
+      routerfleet:
+        condition: service_healthy
 
   routerfleet-nginx:
     container_name: routerfleet-nginx
     restart: unless-stopped
-    image: ghcr.io/dustinthal/routerfleet-nginx:latest
+    build:
+      context: ./containers/nginx
+      dockerfile: Dockerfile-nginx
+    image: routerfleet-nginx:local
     environment:
       - SERVER_ADDRESS=${SERVER_ADDRESS}
       - HTTPS_REDIRECT_POLICY=${HTTPS_REDIRECT_POLICY}
+      - HSTS_ENABLED=${HSTS_ENABLED}
       - TZ=${TIMEZONE}
     volumes:
       - static_volume:/static
@@ -57,8 +80,15 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate --spider https://127.0.0.1/accounts/login/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
     depends_on:
-      - routerfleet
+      routerfleet:
+        condition: service_healthy
 
 volumes:
   static_volume:

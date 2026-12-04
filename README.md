@@ -10,6 +10,30 @@ Welcome to **RouterFleet** - the next step in centralized router backup and mana
 
 This repository is a fork of [eduardogsilva/routerfleet](https://github.com/eduardogsilva/routerfleet) (forked at `d9e2aa4`) that continues the project with the work described below. Everything RouterFleet does is still here, and the deployment and upgrade instructions in this README already point at this fork's files and images.
 
+## Production deployment
+
+The development stack (`docker-compose-dev.yml`) builds the images locally and is convenient for trying things out. For a deployment that is meant to stay, use `docker-compose.yml` with a `.env` of its own:
+
+- Set a stable `SERVER_ADDRESS` (a DNS name is better than an IP), a strong `POSTGRES_PASSWORD`, and a strong first administrator password.
+- Use `HTTPS_REDIRECT_POLICY=always`. The nginx container generates a self-signed certificate with a SAN for `SERVER_ADDRESS` when no certificate is mounted. For a trusted certificate, put `nginx.pem` and `nginx.key` into the `https_cert` volume before starting nginx. Only set `HSTS_ENABLED=true` when that certificate is trusted.
+- The scheduler and the application share `/app_secrets/cron_secret`; the cron endpoints refuse a call without it. Do not publish the application's port `8001`.
+- The app and PostgreSQL have Docker healthchecks; the scheduler, monitoring and nginx wait for the application to become healthy.
+- The containers are pinned to specific image tags (`postgres:16.11`, `nginx:1.31-alpine`, `python:3.12-slim-bookworm`, `ubuntu:24.04`). Update them deliberately and rebuild.
+
+**Back up the database and the secrets together.** The secrets archive contains `ENCRYPTION_KEY`, the cron secret and the setup token; without it the encrypted router passwords and tokens in a database dump cannot be read.
+
+```powershell
+# Windows, running from the repository root
+.\scripts\backup_routerfleet.ps1 -ComposeFile docker-compose.yml
+```
+
+```bash
+# Linux
+./scripts/backup_routerfleet.sh docker-compose.yml
+```
+
+Schedule that script (Windows Task Scheduler, cron, or a systemd timer) and store the `.sql` and the `routerfleet-secrets-*.tar.gz` together, outside the Docker volumes.
+
 ## What this fork adds
 
 ### Verified commands
