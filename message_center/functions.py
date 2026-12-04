@@ -1,10 +1,84 @@
 import datetime
+from urllib.parse import quote
 
 from router_manager.models import Router
 from .models import MessageChannel, Notification, MessageSettings, Message
 from backup_data.models import RouterBackup
 import requests
 from django.utils import timezone
+
+
+# Outbound calls may not hang the worker that runs them. (connect, read) in
+# seconds; the API calls are small JSON/form requests.
+HTTP_TIMEOUT = (5, 10)
+
+# A message is reserved for this long while a worker sends it. Should the
+# worker die, the message becomes visible to the next cron run instead of
+# staying invisible forever.
+MESSAGE_CLAIM_SECONDS = 300
+
+
+def test_message_channel(channel):
+    """Send one test message. Returns (ok, error_message).
+
+    Kept out of the form so that saving a channel never sends anything. A
+    RequestException is caught here and shown as a form error.
+    """
+    test_text = 'Test message from RouterFleet'
+    try:
+        if channel.channel_type == 'callmebot':
+            if not channel.token or not channel.destination:
+                return False, 'CallMeBot requires a token and destination.'
+            response = requests.get(
+                'https://api.callmebot.com/whatsapp.php',
+                params={'phone': channel.destination, 'text': test_text,
+                        'apikey': channel.token},
+                timeout=HTTP_TIMEOUT,
+            )
+        elif channel.channel_type == 'telegram':
+            if not channel.token or not channel.destination:
+                return False, 'Telegram requires a token and destination.'
+            response = requests.get(
+                f'https://api.telegram.org/bot{channel.token}/sendMessage',
+                params={'chat_id': channel.destination, 'text': test_text},
+                timeout=HTTP_TIMEOUT,
+            )
+        elif channel.channel_type == 'ntfy':
+            if not channel.destination:
+                return False, 'ntfy.sh requires a destination.'
+            response = requests.post(
+                f'https://ntfy.sh/{quote(channel.destination, safe="")}',
+                data=test_text.encode('utf-8'),
+                timeout=HTTP_TIMEOUT,
+            )
+        else:
+            return False, 'Invalid channel type.'
+    except requests.exceptions.RequestException as error:
+        message = str(error)
+        if channel.token:
+            message = message.replace(channel.token, '********')
+        return False, f'Network error: {message}'
+
+    if response.status_code != 200:
+        remote = (response.text or '')[:200]
+        if channel.token:
+            remote = remote.replace(channel.token, '********')
+        return False, f'API status code {response.status_code}. Error: {remote}'
+    return True, ''
+
+
+def claim_message(message):
+    """Reserve one pending message for this worker.
+
+    The conditional update is the claim: only the worker whose update matches
+    the row's previous next_retry (including NULL) wins, so a second worker
+    cannot send the same message. A lost claim returns False.
+    """
+    claim_until = timezone.now() + datetime.timedelta(seconds=MESSAGE_CLAIM_SECONDS)
+    claimed = Message.objects.filter(
+        pk=message.pk, status='pending', next_retry=message.next_retry,
+    ).update(next_retry=claim_until)
+    return bool(claimed)
 
 
 def concatenate_notifications(notification_type: str):
@@ -59,7 +133,7 @@ def generate_backup_report(data):
         message_text = 'Warning: Error calculating report time, please check your timezone settings.\n\n'
     else:
         message_text = ''
-    message_text = 'Routerfleet Daily backup report:\n'
+    message_text += 'Routerfleet Daily backup report:\n'
     message_text += f'Backups completed: {success_backup_list.count()}\n'
     message_text += f'Backups failed: {failed_backup_list.count()}\n'
     message_text += f'Backups pending: {pending_backup_list.count()}\n'
@@ -155,7 +229,7 @@ def send_notification_message(message: Message):
             'text': message.message,
         }
     elif message.channel.channel_type == 'ntfy':
-        url = f'https://ntfy.sh/{message.channel.destination}'
+        url = f'https://ntfy.sh/{quote(message.channel.destination or "", safe="")}'
         method = 'POST'
         data = message.message.encode('utf-8')
         if message.subject:
@@ -175,10 +249,10 @@ def send_notification_message(message: Message):
     if message_response['status'] == 'pending':
         try:
             if method == 'GET':
-                response = requests.get(url, params=params, timeout=10)
+                response = requests.get(url, params=params, timeout=HTTP_TIMEOUT)
             elif method == 'POST':
-                response = requests.post(url, data=data, headers=headers, timeout=10)
-            
+                response = requests.post(url, data=data, headers=headers, timeout=HTTP_TIMEOUT)
+
             if response.status_code == 200:
                 message_response['status'] = 'sent'
             else:
@@ -255,7 +329,7 @@ def notify_backup_fail(router_backup: RouterBackup):
 
 def notify_backup_task_lock_expired(router_backup: RouterBackup):
     message_settings, _ = MessageSettings.objects.get_or_create(name='message_settings')
-    message_channel_list = MessageChannel.objects.filter(enabled=True)
+    message_channel_list = MessageChannel.objects.filter(enabled=True, backup_fail=True)
 
     if not message_channel_list:
         return

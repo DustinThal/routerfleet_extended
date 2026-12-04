@@ -128,6 +128,18 @@
                                                         missed {{ schedule.last_missed }}
                                                     </div>
                                                 {% endif %}
+                                                {% if schedule.state_note %}
+                                                    {% comment %}
+                                                        Either switched off by the scheduler because it
+                                                        cannot run right now, or on but without a next
+                                                        run. Both need a reason, otherwise they look
+                                                        like a schedule that is waiting.
+                                                    {% endcomment %}
+                                                    <div class="{% if schedule.disabled_by_system %}text-warning{% else %}text-muted{% endif %} small">
+                                                        <i class="fas fa-info-circle"></i>
+                                                        {{ schedule.state_note }}
+                                                    </div>
+                                                {% endif %}
                                             </td>
                                             <td class="min-width">
                                                 <a

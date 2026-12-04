@@ -82,9 +82,12 @@
                 </a>
             </li>
             <li class="nav-item">
-                <a href="/accounts/logout/" class="nav-link">
-                    <i class="fas fa-sign-out-alt"></i>
-                </a>
+                <form action="/accounts/logout/" method="post" class="d-inline">
+                    {% csrf_token %}
+                    <button type="submit" class="nav-link btn btn-link" title="Log out">
+                        <i class="fas fa-sign-out-alt"></i>
+                    </button>
+                </form>
             </li>
         </ul>
     </nav>
@@ -339,11 +342,17 @@
                 type: 'GET',
                 success: function(response) {
                     const updates = response.updates.sort((a, b) => new Date(b.release_date) - new Date(a.release_date));
+                    // The changelog is third-party text. It is escaped before
+                    // it reaches the DOM: a release note is not markup.
+                    const escapeHtml = function (value) {
+                        return $('<div>').text(value === null || value === undefined ? '' : String(value)).html();
+                    };
                     let updatesHtml = '';
                     updates.forEach(update => {
+                        const notes = escapeHtml(update.release_notes || '').replace(/\r\n|\r|\n/g, '<br>');
                         updatesHtml += `<div class="update">
-                                        <h5>Version ${update.version}</h5>
-                                        <p>${update.release_notes.replace(/\r\n/g, "<br>")}</p>
+                                        <h5>Version ${escapeHtml(update.version)}</h5>
+                                        <p>${notes}</p>
                                     </div>`;
                     });
 
@@ -351,7 +360,7 @@
                     $('#genericModalLabel').text('routerfleet Updates');
                     $('#genericModalBody').html(updatesHtml);
                     $('#genericModalCloseButton').text('Close');
-                    $('#genericModalActionButton').text('Update Instructions').attr('href', 'https://github.com/eduardogsilva/routerfleet').attr('target', '_blank');
+                    $('#genericModalActionButton').text('Update Instructions').attr('href', 'https://github.com/eduardogsilva/routerfleet').attr('target', '_blank').attr('rel', 'noopener noreferrer').show();
 
                     // Show modal
                     $('#genericModal').modal('show');

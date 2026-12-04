@@ -6,7 +6,7 @@ import time
 import requests
 from django.utils import timezone
 from router_manager.models import RouterInformation, Router
-from routerlib.functions import connect_to_ssh
+from routerlib.functions import connect_to_router_ssh
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ def get_router_information(router_information: RouterInformation):
     error_message = ''
 
     try:
-        ssh = connect_to_ssh(router.address, router.port, router.username, router.password, router.ssh_key)
+        ssh = connect_to_router_ssh(router)
         json_data = {}
 
         if router.router_type in ('routeros', 'routeros-branded'):

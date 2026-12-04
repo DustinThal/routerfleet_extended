@@ -1,11 +1,8 @@
-import requests
 from .models import MessageSettings, MessageChannel
 
 from django import forms
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Layout, Fieldset, ButtonHolder, Submit, Div, Field, HTML
-from crispy_forms.bootstrap import FormActions, StrictButton
-from django.core.exceptions import ValidationError
+from crispy_forms.layout import Layout, Fieldset, Submit, Div, Field, HTML
 from datetime import datetime
 
 
@@ -88,6 +85,15 @@ class MessageSettingsForm(forms.ModelForm):
 
 
 class MessageChannelForm(forms.ModelForm):
+    token = forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}),
+        help_text='Leave blank to keep the token that is already stored.',
+    )
+    # Filled in by the delete button below. Kept out of the rendered input list
+    # so the confirmation never becomes visible.
+    confirmation = forms.CharField(required=False, widget=forms.HiddenInput)
+
     class Meta:
         model = MessageChannel
         fields = [
@@ -98,7 +104,29 @@ class MessageChannelForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super(MessageChannelForm, self).__init__(*args, **kwargs)
         self.helper = FormHelper()
+        self.helper.form_method = 'post'
         self.fields['enabled'].label = 'Channel Enabled'
+        if self.instance.pk and self.instance.token:
+            self.fields['token'].widget.attrs['placeholder'] = '************'
+
+        if self.instance.pk:
+            # Saving never contacts the provider; the test is an explicit
+            # second button. Deleting is a POST with a typed confirmation.
+            test_html = HTML(
+                '<button type="submit" name="action" value="test" class="btn btn-info">'
+                'Send test message</button> '
+            )
+            delete_html = HTML(
+                '<button type="submit" name="action" value="delete" class="btn btn-outline-danger" '
+                'onclick="var c = prompt(\'Type delete to confirm\'); '
+                'if (c === null) { return false; } '
+                'document.getElementById(\'id_confirmation\').value = c; return true;">'
+                'Delete</button> '
+            )
+        else:
+            test_html = HTML('')
+            delete_html = HTML('')
+
         self.helper.layout = Layout(
             Fieldset(
                 'Message Channel',
@@ -111,6 +139,7 @@ class MessageChannelForm(forms.ModelForm):
                 Div(Field('destination'), css_class='col-md-6'),
                 Div(Field('token'), css_class='col-md-6'),
                 css_class='row'),
+            Field('confirmation'),
 
             Div(
                 Div(
@@ -125,7 +154,9 @@ class MessageChannelForm(forms.ModelForm):
                     css_class='row'),
                 Div(
                     Submit('submit', 'Save', css_class='btn btn-success'),
+                    test_html,
                     HTML(' <a class="btn btn-secondary" href="/message_center/channel_list/">Back</a> '),
+                    delete_html,
                     css_class='col-md-12'
                 ),
             css_class='row')
@@ -133,58 +164,28 @@ class MessageChannelForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
-        name = cleaned_data.get('name')
-        enabled = cleaned_data.get('enabled')
-
         destination = cleaned_data.get('destination')
         if destination is not None and len(destination) > 100:
             self.add_error('destination', 'Destination must be less than 100 characters.')
 
         token = cleaned_data.get('token')
-        if token is not None and len(token) > 100:
-            self.add_error('token', 'Token must be less than 100 characters.')
+        # The form shows an empty password box even when a token is stored;
+        # blank therefore means "keep it", like the WireGuard form does.
+        if not token and self.instance.pk and self.instance.token:
+            token = self.instance.token
+            cleaned_data['token'] = token
 
         channel_type = cleaned_data.get('channel_type')
         if channel_type == 'ntfy':
             if not destination:
-                 self.add_error('destination', 'ntfy.sh requires a destination (topic name).')
-            
-            if token:
-                 self.cleaned_data['token'] = ''
-
-        test_message = 'Test message from RouterFleet'
-        remote_error = 'No error message received'
-
-        if channel_type == 'callmebot' and enabled:
+                self.add_error('destination', 'ntfy.sh requires a destination (topic name).')
+            # ntfy.sh topics are public; a token makes no sense in the URL.
+            cleaned_data['token'] = ''
+        elif channel_type == 'callmebot' and cleaned_data.get('enabled'):
             if not token or not destination:
-                raise forms.ValidationError('CallMeBot requires a token and destination.')
-
-            message = requests.get(f'https://api.callmebot.com/whatsapp.php?phone={destination}&text={test_message}&apikey={token}')
-            if message.status_code != 200:
-                if message.text:
-                    remote_error = message.text[:200]
-                raise forms.ValidationError(f'Test message failed. CallMeBot API status code {message.status_code}. Error: {remote_error}')
-
-        elif channel_type == 'telegram' and enabled:
+                self.add_error('token', 'CallMeBot requires a token and destination.')
+        elif channel_type == 'telegram' and cleaned_data.get('enabled'):
             if not token or not destination:
-                raise forms.ValidationError('Telegram requires a token and destination.')
-            message = requests.get(f'https://api.telegram.org/bot{token}/sendMessage?chat_id={destination}&text={test_message}')
-            if message.status_code != 200:
-                if message.text:
-                    remote_error = message.text[:200]
-                raise forms.ValidationError(f'Test message failed. Telegram API status code {message.status_code}. Error: {remote_error}')
-
-        elif channel_type == 'ntfy' and enabled:
-            if not destination:
-                raise forms.ValidationError('ntfy.sh requires a destination.')
-
-            try:
-                message = requests.post(f'https://ntfy.sh/{destination}', data=test_message.encode('utf-8'))
-                if message.status_code != 200:
-                   if message.text:
-                       remote_error = message.text[:200]
-                   raise forms.ValidationError(f'Test message failed. ntfy.sh API status code {message.status_code}. Error: {remote_error}')
-            except requests.exceptions.RequestException as e:
-                raise forms.ValidationError(f'Test message failed. Network error: {str(e)}')
+                self.add_error('token', 'Telegram requires a token and destination.')
 
         return cleaned_data

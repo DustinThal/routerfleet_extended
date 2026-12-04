@@ -13,9 +13,10 @@ admin.site.register(Notification, NotificationAdmin)
 
 
 class MessageChannelAdmin(admin.ModelAdmin):
-    list_display = ('name', 'enabled', 'channel_type', 'destination', 'token', 'status_change_offline', 'status_change_online', 'backup_fail', 'daily_status_report', 'daily_backup_report', 'created', 'updated', 'uuid')
-    list_filter = ('name', 'enabled', 'channel_type', 'destination', 'token', 'status_change_offline', 'status_change_online', 'backup_fail', 'daily_status_report', 'daily_backup_report', 'created', 'updated', 'uuid')
-    search_fields = ('name', 'enabled', 'channel_type', 'destination', 'token', 'status_change_offline', 'status_change_online', 'backup_fail', 'daily_status_report', 'daily_backup_report', 'created', 'updated', 'uuid')
+    # The token is a secret; it is deliberately not listed or searched on.
+    list_display = ('name', 'enabled', 'channel_type', 'destination', 'status_change_offline', 'status_change_online', 'backup_fail', 'daily_status_report', 'daily_backup_report', 'created', 'updated', 'uuid')
+    list_filter = ('name', 'enabled', 'channel_type', 'destination', 'status_change_offline', 'status_change_online', 'backup_fail', 'daily_status_report', 'daily_backup_report', 'created', 'updated', 'uuid')
+    search_fields = ('name', 'enabled', 'channel_type', 'destination', 'status_change_offline', 'status_change_online', 'backup_fail', 'daily_status_report', 'daily_backup_report', 'created', 'updated', 'uuid')
     readonly_fields = ('created', 'updated', 'uuid')
 
 

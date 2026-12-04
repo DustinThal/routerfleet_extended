@@ -6,8 +6,31 @@ from scp import SCPClient
 from django.core.files.base import ContentFile
 
 from message_center.functions import notify_backup_fail
-from routerlib.functions import gen_backup_name, connect_to_ssh, get_router_backup_file_extension
+from router_manager.models import RouterStatus
+from routerlib.functions import gen_backup_name, connect_to_router_ssh, get_router_backup_file_extension
 from typing import Optional, Tuple
+
+
+def _router_status(router):
+    """The RouterStatus of a device, created if it is missing.
+
+    A router that predates migration 0003 has no status row; reading
+    router.routerstatus would raise instead of letting the backup finish.
+    """
+    router_status, _ = RouterStatus.objects.get_or_create(router=router)
+    return router_status
+
+
+def router_has_active_command(router) -> bool:
+    """Whether a command (for example a firmware update) is running on the router.
+
+    A backup opens its own SSH session to the same device, so it must not run
+    while fleet_commander holds ``RouterStatus.command_lock``. Scheduled backups
+    filter on the lock in their queries; ``router_manager.create_instant_backup``
+    calls this helper before it creates a task.
+    """
+    router_status = _router_status(router)
+    return bool(router_status.command_lock)
 
 
 def append_task_console_output(router_backup: RouterBackup, text: str, *, new_line: bool = True,) -> None:
@@ -18,7 +41,14 @@ def append_task_console_output(router_backup: RouterBackup, text: str, *, new_li
     if router_backup.task_console_output is None:
         router_backup.task_console_output = ""
     router_backup.task_console_output += f'[{timestamp}] {text}'
-    router_backup.save(update_fields=["task_console_output"])
+    update_fields = ["task_console_output"]
+    # Writing output is also the heartbeat of a running task: the housekeeping
+    # task only treats a lock as abandoned if nothing has been written for hours,
+    # so a backup that is still working keeps its lock and is not started twice.
+    if router_backup.task_lock is not None:
+        router_backup.task_lock = timezone.now()
+        update_fields.append("task_lock")
+    router_backup.save(update_fields=update_fields)
 
 
 def run_scp_get(scp_client: SCPClient, remote_path: str, local_path: str, router_backup: Optional["RouterBackup"] = None,) -> None:
@@ -73,23 +103,36 @@ def run_ssh_command(ssh_client, command: str, router_backup: Optional["RouterBac
 
 
 def perform_backup(router_backup: RouterBackup):
+    router_status = _router_status(router_backup.router)
     if router_backup.success or router_backup.error:
-        router_backup.router.routerstatus.backup_lock = None
-        router_backup.router.routerstatus.save()
+        router_status.backup_lock = None
+        router_status.save()
         return
     if not router_backup.router.backup_profile:
         router_backup.error = True
         router_backup.error_message = "No backup profile assigned"
         router_backup.save()
-        router_backup.router.routerstatus.backup_lock = None
-        router_backup.router.routerstatus.save()
+        router_status.backup_lock = None
+        router_status.save()
         notify_backup_fail(router_backup)
+        return
+    if router_has_active_command(router_backup.router):
+        # Do not open a second SSH session while, for example, a firmware
+        # update is running. The task stays pending and keeps its backup lock;
+        # it is simply looked at again a little later.
+        append_task_console_output(
+            router_backup, '### Backup postponed: a command is running on this router')
+        router_backup.next_retry = timezone.now() + datetime.timedelta(minutes=5)
+        router_backup.save(update_fields=['next_retry'])
         return
     if router_backup.retry_count > router_backup.router.backup_profile.max_retry:
         router_backup.error = True
+        if not router_backup.error_message:
+            router_backup.error_message = 'Retries exhausted'
         router_backup.save()
-        router_backup.router.routerstatus.backup_lock = None
-        router_backup.router.routerstatus.save()
+        router_status.backup_lock = None
+        router_status.last_backup_failed = timezone.now()
+        router_status.save()
         notify_backup_fail(router_backup)
         return
 
@@ -111,10 +154,10 @@ def perform_backup(router_backup: RouterBackup):
             router_backup.error_message = ''
             router_backup.success = True
             router_backup.save()
-            router_backup.router.routerstatus.last_backup = timezone.now()
-            router_backup.router.routerstatus.last_backup_failed = None
-            router_backup.router.routerstatus.backup_lock = None
-            router_backup.router.routerstatus.save()
+            router_status.last_backup = timezone.now()
+            router_status.last_backup_failed = None
+            router_status.backup_lock = None
+            router_status.save()
         else:
             handle_backup_failure(router_backup, error_message)
     else:
@@ -154,7 +197,7 @@ def execute_backup(router_backup: RouterBackup):
                 if router.backup_profile.parameter_terse:
                     additional_parameters += ' terse'
 
-            ssh_client = connect_to_ssh(router.address, router.port, router.username, router.password, router.ssh_key)
+            ssh_client = connect_to_router_ssh(router)
             command = f'/system backup save name={backup_name}.{file_extension["binary"]}'
             run_ssh_command(ssh_client, command, router_backup)
             command = f'/export file={backup_name}.{file_extension["text"]} {additional_parameters}'
@@ -162,7 +205,7 @@ def execute_backup(router_backup: RouterBackup):
             return True, [f'{backup_name}.{file_extension["binary"]}', f'{backup_name}.{file_extension["text"]}'], error_message
 
         elif router_backup.router.router_type == 'openwrt':
-            ssh_client = connect_to_ssh(router.address, router.port, router.username, router.password, router.ssh_key)
+            ssh_client = connect_to_router_ssh(router)
             command = 'uci export'
             exit_code, stdout_text, stderr_text = run_ssh_command(ssh_client, command, router_backup, skip_stdout=True)
             backup_text = stdout_text
@@ -204,7 +247,7 @@ def retrieve_backup(router_backup: RouterBackup):
         if router_backup.router.router_type == 'routeros' or router_backup.router.router_type == 'routeros-branded':
             rsc_file_path = f'/tmp/{backup_name}.{file_extension["text"]}'
             backup_file_path = f'/tmp/{backup_name}.{file_extension["binary"]}'
-            ssh_client = connect_to_ssh(router.address, router.port, router.username, router.password, router.ssh_key)
+            ssh_client = connect_to_router_ssh(router)
             scp_client = SCPClient(ssh_client.get_transport(), socket_timeout=300)
             run_scp_get(scp_client, f'/{backup_name}.{file_extension["text"]}', rsc_file_path, router_backup)
             run_scp_get(scp_client, f'/{backup_name}.{file_extension["binary"]}', backup_file_path, router_backup)
@@ -231,7 +274,7 @@ def retrieve_backup(router_backup: RouterBackup):
         elif router_backup.router.router_type == 'openwrt':
             remote_backup_file_path = f'/tmp/{backup_name}.{file_extension["binary"]}'
             local_backup_file_path = f'/tmp/{backup_name}.{file_extension["binary"]}'
-            ssh_client = connect_to_ssh(router.address, router.port, router.username, router.password, router.ssh_key)
+            ssh_client = connect_to_router_ssh(router)
             scp_client = SCPClient(ssh_client.get_transport(), socket_timeout=300)
             run_scp_get(scp_client, remote_backup_file_path, local_backup_file_path, router_backup)
             with open(local_backup_file_path, 'rb') as backup_file:
@@ -245,7 +288,7 @@ def retrieve_backup(router_backup: RouterBackup):
         elif router_backup.router.router_type == 'ubiquiti-airos':
             remote_path = '/tmp/system.cfg'
             local_path = f'/tmp/{backup_name}.{file_extension["text"]}'
-            ssh_client = connect_to_ssh(router.address, router.port, router.username, router.password, router.ssh_key)
+            ssh_client = connect_to_router_ssh(router)
             scp_client = SCPClient(ssh_client.get_transport(), socket_timeout=300)
             run_scp_get(scp_client, remote_path, local_path, router_backup)
             with open(local_path, 'rb') as f:
@@ -283,11 +326,11 @@ def clean_up_backup_files(router_backup: RouterBackup):
     ssh_client = None
     try:
         if router_backup.router.router_type == 'routeros' or router_backup.router.router_type == 'routeros-branded':
-            ssh_client = connect_to_ssh(router.address, router.port, router.username, router.password, router.ssh_key)
+            ssh_client = connect_to_router_ssh(router)
             command = 'file remove [find where name~"routerfleet-backup-"]'
             run_ssh_command(ssh_client, command, router_backup)
         elif router_backup.router.router_type == 'openwrt':
-            ssh_client = connect_to_ssh(router.address, router.port, router.username, router.password, router.ssh_key)
+            ssh_client = connect_to_router_ssh(router)
             command = 'rm /tmp/routerfleet-backup-*'
             run_ssh_command(ssh_client, command, router_backup)
         elif router_backup.router.router_type == 'ubiquiti-airos':

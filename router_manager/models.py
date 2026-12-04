@@ -17,7 +17,9 @@ SUPPORTED_ROUTER_TYPES = (
 class SSHKey(models.Model):
     name = models.CharField(max_length=100, unique=True)
     public_key = models.TextField()
-    private_key = models.TextField()
+    # Stored encrypted at rest. Reads return the plaintext, so key loading keeps
+    # working unchanged (see routerlib.encryption.EncryptedTextField).
+    private_key = EncryptedTextField()
 
     updated = models.DateTimeField(auto_now=True)
     created = models.DateTimeField(auto_now_add=True)
@@ -35,6 +37,9 @@ class Router(models.Model):
     username = models.CharField(max_length=100, default='admin')
     password = EncryptedTextField(null=True, blank=True)
     ssh_key = models.ForeignKey(SSHKey, on_delete=models.SET_NULL, null=True, blank=True)
+    # The SSH host key the device presented when it was first trusted, as
+    # "type base64". Empty means the key has not been pinned yet.
+    ssh_host_key = models.TextField(null=True, blank=True)
     monitoring = models.BooleanField(default=True)
     backup_profile = models.ForeignKey(BackupProfile, on_delete=models.SET_NULL, null=True, blank=True)
     router_type = models.CharField(max_length=100, choices=SUPPORTED_ROUTER_TYPES)
@@ -49,7 +54,9 @@ class Router(models.Model):
 
 class RouterStatus(models.Model):
     router = models.OneToOneField(Router, on_delete=models.CASCADE)
-    status_online = models.BooleanField(default=True)
+    # A router is offline until monitoring has seen it online. A default of True
+    # made every never-probed device count as online.
+    status_online = models.BooleanField(default=False)
     last_status_change = models.DateTimeField(blank=True, null=True)
     last_backup = models.DateTimeField(blank=True, null=True)
     last_backup_failed = models.DateTimeField(blank=True, null=True)
@@ -71,8 +78,35 @@ class RouterGroup(models.Model):
     created = models.DateTimeField(auto_now_add=True)
     uuid = models.UUIDField(unique=True, editable=False, default=uuid.uuid4)
 
+    class Meta:
+        constraints = [
+            # At most one group can be the default one. The constraint is partial
+            # so that any number of groups may be non-default.
+            models.UniqueConstraint(
+                fields=['default_group'],
+                condition=models.Q(default_group=True),
+                name='router_manager_routergroup_single_default',
+            ),
+        ]
+
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        """Take the default flag away from the previous group before saving.
+
+        The form does this as well, but a save made anywhere else (a management
+        command, the shell) has to keep the partial unique constraint satisfied.
+        One save() per group and not a queryset update(): update() sends no
+        signal, so the change log would show the new default being set and let
+        the old one silently go false.
+        """
+        update_fields = kwargs.get('update_fields')
+        if self.default_group and (update_fields is None or 'default_group' in update_fields):
+            for other in RouterGroup.objects.filter(default_group=True).exclude(pk=self.pk):
+                other.default_group = False
+                other.save()
+        super().save(*args, **kwargs)
 
 
 class BackupSchedule(models.Model):

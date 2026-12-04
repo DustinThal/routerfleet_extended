@@ -3,6 +3,7 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -68,7 +69,12 @@ class Command(models.Model):
     enabled = models.BooleanField(default=True)
 
     capture_output = models.BooleanField(default=False)
-    max_retry = models.IntegerField(default=3)
+    # Zero would reject the task before its first attempt, so the first attempt
+    # is always allowed. The form sets the same minimum, this is what protects
+    # the command line, the admin and every other way of writing the value.
+    max_retry = models.IntegerField(
+        default=3, validators=[MinValueValidator(1)],
+        help_text="Maximum number of attempts if the command fails, the first run included")
     retry_interval = models.IntegerField(default=30, help_text="Retry interval in seconds")
 
     # Verification of the result. The exit code of a command is not reliable on
@@ -108,6 +114,17 @@ class CommandSchedule(models.Model):
         verbose_name="Excluded router groups",
         help_text="Every device of these groups is left out, also when another selected group brings it in.")
     enabled = models.BooleanField(default=True)
+    # Why a schedule is off matters. A schedule that a person switched off has
+    # to stay off; one that was switched off because its command, its variant
+    # or every device it targets was temporarily unavailable may come back on
+    # by itself as soon as it can run again. Only the scheduler writes these
+    # two fields, saving the form clears them.
+    disabled_by_system = models.BooleanField(
+        default=False, editable=False,
+        help_text="Switched off by the scheduler because the schedule could not run")
+    disabled_reason = models.CharField(
+        max_length=255, blank=True, null=True, editable=False,
+        help_text="Why the scheduler switched this schedule off")
 
     start_at = models.DateTimeField(blank=True, null=True)
     end_at = models.DateTimeField(blank=True, null=True)
@@ -149,15 +166,41 @@ class CommandSchedule(models.Model):
             return base
 
         if base <= now:
-            delta = now - base
-            intervals_passed = int(delta.total_seconds() / 60 / self.repeat_interval) + 1
-            next_run = base + timedelta(minutes=self.repeat_interval * intervals_passed)
+            next_run = self._next_recurring_run(base, now)
         else:
             next_run = base
 
         if self.end_at and next_run > self.end_at:
             return None
 
+        return next_run
+
+    def _next_recurring_run(self, base, now):
+        """The next run of a repeating schedule, counted on the local clock.
+
+        A daily schedule is meant for a time of day, not for a number of hours
+        after the last run. Adding the interval to the UTC value would move a
+        03:00 schedule to 02:00 or 04:00 when daylight saving time changes.
+        Counting on the local wall clock keeps 03:00 at 03:00 all year; the
+        resulting local time is turned into an aware value afterwards.
+        """
+        tz = timezone.get_current_timezone()
+        local_base = timezone.localtime(base, tz).replace(tzinfo=None)
+        local_now = timezone.localtime(now, tz).replace(tzinfo=None)
+
+        step = timedelta(minutes=self.repeat_interval)
+        elapsed = local_now - local_base
+        intervals = int(elapsed.total_seconds() // step.total_seconds()) + 1
+        if intervals < 1:
+            intervals = 1
+
+        next_run = timezone.make_aware(local_base + step * intervals, tz)
+        # A local time that does not exist (the hour that is skipped when the
+        # clocks go forward) is shifted by the timezone, so it can still land
+        # before now. Walk forward until the next run is really in the future.
+        while next_run <= now:
+            intervals += 1
+            next_run = timezone.make_aware(local_base + step * intervals, tz)
         return next_run
 
     def update_next_run(self):
@@ -179,6 +222,33 @@ class CommandSchedule(models.Model):
         limit = getattr(settings, 'SCHEDULE_LATE_LIMIT_MINUTES', LATE_RUN_LIMIT_MINUTES)
         return self.next_run < timezone.now() - timedelta(minutes=limit)
 
+    def advance_run(self, done, moment=None, expected_next=None):
+        """Moves the schedule past the run it was waiting for.
+
+        The update is conditional on the next_run the caller saw, so two cron
+        ticks that read the same due schedule cannot both advance it and both
+        create a job. Returns whether this caller moved it.
+        """
+        expected = self.next_run if expected_next is None else expected_next
+
+        fields = {}
+        if done:
+            self.last_run = moment or timezone.now()
+            self.last_missed = None
+            fields['last_run'] = self.last_run
+            fields['last_missed'] = None
+        else:
+            self.last_missed = expected
+            fields['last_missed'] = self.last_missed
+
+        self.next_run = self.calculate_next_run
+        fields['next_run'] = self.next_run
+        # auto_now does not run for a queryset update, so it is written here
+        fields['updated'] = timezone.now()
+
+        return bool(CommandSchedule.objects.filter(
+            pk=self.pk, next_run=expected).update(**fields))
+
     def mark_run_missed(self):
         """Records that the run at next_run did not happen, and moves on.
 
@@ -187,16 +257,93 @@ class CommandSchedule(models.Model):
         twenty-four hours - and a schedule with no repeat left has no next run
         at all after this one.
         """
-        self.last_missed = self.next_run
-        self.save(update_fields=['last_missed'])
-        return self.update_next_run()
+        return self.advance_run(False)
 
     def mark_run_done(self, moment=None):
         """Records a run that happened, and moves on to the next one."""
-        self.last_run = moment if moment else timezone.now()
-        self.last_missed = None
-        self.save(update_fields=['last_run', 'last_missed'])
-        return self.update_next_run()
+        return self.advance_run(True, moment)
+
+    @property
+    def state_note(self):
+        """A sentence for the schedule list when being off has a reason.
+
+        A schedule that is on but has no next run needs one as well: otherwise
+        a one-time run that already happened looks exactly like one that is
+        still waiting to happen.
+        """
+        if self.disabled_by_system:
+            return self.disabled_reason or (
+                'Switched off automatically because the schedule cannot run right now. '
+                'It is switched on again as soon as it can.')
+        if not self.enabled:
+            return ''
+        if not self.next_run:
+            if self.repeat_interval <= 0:
+                return ('This one-time run has already happened or was missed. '
+                        'Set a new start time to run it again.')
+            return 'No next run: the end date has passed.'
+        return ''
+
+    def invalid_reason(self):
+        """Why this schedule cannot run right now, or an empty string.
+
+        The three things a schedule needs: a command that is switched on, at
+        least one of its variants being switched on, and at least one enabled
+        device left after the exclusions.
+        """
+        if not self.command_id:
+            return 'The command of this schedule no longer exists.'
+        if not self.command.enabled:
+            return f'Command "{self.command.name}" is disabled.'
+        if not self.command.variants.filter(enabled=True).exists():
+            return f'Command "{self.command.name}" has no enabled variant.'
+        if not self.target_routers():
+            return 'No enabled device of this schedule is selected any more.'
+        return ''
+
+    def disable_if_invalid(self) -> bool:
+        """Switches a schedule off while it cannot run, and on again afterwards.
+
+        Being switched off because the command, its variant or every device is
+        temporarily unavailable is not the same decision as a person switching
+        the schedule off. The first is undone as soon as the schedule can run
+        again - otherwise a short maintenance on one device would stop the
+        schedule for good - while a schedule a person switched off is left
+        alone. Saving the form clears the two fields that tell them apart.
+        """
+        reason = self.invalid_reason()
+
+        if not reason:
+            if self.disabled_by_system:
+                self.enabled = True
+                self.disabled_by_system = False
+                self.disabled_reason = ''
+                self.save(update_fields=['enabled', 'disabled_by_system', 'disabled_reason'])
+                self.update_next_run()
+            return self.enabled
+
+        if not self.enabled and not self.disabled_by_system:
+            # A person switched this off. Whether it could run is not ours to
+            # decide, and it must certainly not be switched back on by us.
+            return False
+
+        if not self.enabled and self.disabled_by_system and self.disabled_reason == reason:
+            # Already switched off for this reason by an earlier tick
+            return False
+
+        was_enabled = self.enabled
+        self.enabled = False
+        self.disabled_by_system = True
+        self.disabled_reason = reason
+        fields = ['disabled_by_system', 'disabled_reason']
+        if was_enabled:
+            fields.append('enabled')
+        self.save(update_fields=fields)
+
+        if was_enabled and self.next_run is not None:
+            self.next_run = None
+            self.save(update_fields=['next_run'])
+        return False
 
     def selected_routers(self) -> set:
         """The devices the selection brings in, the exclusions not subtracted."""
@@ -233,14 +380,6 @@ class CommandSchedule(models.Model):
         if excluded:
             text += f', {excluded} excluded'
         return text
-
-    def disable_if_invalid(self) -> bool:
-        has_active_variant = self.command.variants.filter(enabled=True).exists()
-        has_active_router = bool(self.target_routers())
-        if not has_active_variant or not has_active_router or not self.command.enabled:
-            self.enabled = False
-            self.save(update_fields=["enabled"])
-        return self.enabled
 
     def delete(self, *args, **kwargs):
         """Removes the schedule and stops what it has started.
@@ -419,9 +558,17 @@ class CommandTask(models.Model):
     verification_output = models.TextField(blank=True, null=True)
     verified = models.BooleanField(default=False)
 
-    status = models.CharField(max_length=100, choices=(('pending', 'Pending'), ('error', 'Error'), ('success', 'Success'), ('aborted', 'Aborted')), default='pending')
+    status = models.CharField(max_length=100, choices=(
+        ('pending', 'Pending'), ('running', 'Running'), ('error', 'Error'),
+        ('success', 'Success'), ('aborted', 'Aborted')), default='pending')
     retry_count = models.PositiveIntegerField(default=0)
     next_retry = models.DateTimeField(blank=True, null=True)
+    # The executor claims a task before it touches a device. The token is what
+    # proves that this process is still the one that claimed it: an abort or a
+    # stale-task reset clears it, and the final result is only written while it
+    # still matches, so a slow run cannot overwrite an abort.
+    claim_token = models.UUIDField(blank=True, null=True, editable=False)
+    claimed_at = models.DateTimeField(blank=True, null=True, editable=False)
     started_at = models.DateTimeField(blank=True, null=True)
     finished_at = models.DateTimeField(blank=True, null=True)
     error_message = models.TextField(blank=True, null=True)
@@ -439,17 +586,27 @@ class CommandTask(models.Model):
         ]
         indexes = [
             models.Index(fields=["status", "next_retry"]),
+            models.Index(fields=["status", "claimed_at"], name="fc_task_status_claimed_at"),
             models.Index(fields=["router_uuid", "created"]),
             models.Index(fields=["job", "status"]),
         ]
 
     def save(self, *args, **kwargs):
+        """Saves the task and keeps its job's counters in step.
+
+        The executor writes the progress of a running task a few times without
+        changing its status; those writes pass update_job_counters=False and the
+        counters are recalculated once at the end. Every other caller keeps the
+        old behaviour of recalculating them right away.
+        """
+        update_job_counters = kwargs.pop('update_job_counters', True)
         if self.router:
             self.router_uuid = self.router.uuid
             self.router_name = self.router.name
         self.full_clean()
         super().save(*args, **kwargs)
-        self.job.update_counters()
+        if update_job_counters and self.job_id:
+            self.job.update_counters()
 
     def __str__(self) -> str:
         return f"{self.job.command.name} -> {self.router_name or self.router_uuid} ({self.status})"

@@ -271,6 +271,16 @@ def build():
           fields=['name', 'public_key', 'private_key'],
           create=True, redact=('private_key',))
 
+    # One row exists per imported CSV line, so the import itself does not write
+    # one entry per row. What a later edit or a deletion did is recorded; the
+    # import_success/import_error columns are run state and stay out.
+    watch(apps.get_model('import_tool', 'ImportTask'),
+          fields=['csv_data', 'import_id', 'router', 'name', 'ssh_key', 'ssh_key_name',
+                  'username', 'password', 'address', 'port', 'backup_profile',
+                  'backup_profile_name', 'router_group', 'router_group_name',
+                  'router_type', 'monitoring'],
+          create=False, redact=('password',))
+
     # A profile is created for the installation when one is first needed, so only
     # the changes to it are a person's doing
     watch(apps.get_model('backup', 'BackupProfile'),

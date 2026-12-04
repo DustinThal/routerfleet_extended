@@ -2,12 +2,13 @@ from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponse, FileResponse
 from django.shortcuts import render, get_object_or_404, redirect, Http404
 from django.contrib import messages
+from django.views.decorators.http import require_POST
 
 from routerfleet_tools.models import WebadminSettings
 from routerlib.backup_functions import perform_backup
 from .models import BackupProfile
 from .forms import BackupProfileForm
-from router_manager.models import Router, BackupSchedule
+from router_manager.models import Router, BackupSchedule, RouterStatus
 from backup_data.models import RouterBackup
 import difflib
 import unicodedata
@@ -19,6 +20,8 @@ from django.utils import timezone
 
 @login_required()
 def view_backup_profile_list(request):
+    if not UserAcl.objects.filter(user=request.user).filter(user_level__gte=20).exists():
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     default_backup_profile, _ = BackupProfile.objects.get_or_create(name='default')
     context = {
         'backup_profile_list': BackupProfile.objects.all().order_by('name'),
@@ -70,6 +73,8 @@ def view_manage_backup_profile(request):
 
 @login_required()
 def view_backup_list(request):
+    if not UserAcl.objects.filter(user=request.user).filter(user_level__gte=20).exists():
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     backup_list = RouterBackup.objects.all().order_by('-created')
     if request.GET.get('type') == 'queue':
         backup_list = backup_list.filter(error=False, success=False).order_by('next_retry')
@@ -93,17 +98,19 @@ def view_backup_list(request):
 def view_backup_details(request):
     if not UserAcl.objects.filter(user=request.user).filter(user_level__gte=20).exists():
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
-    backup = get_object_or_404(RouterBackup, uuid=request.GET.get('uuid'))
+    backup = get_object_or_404(
+        RouterBackup, uuid=request.GET.get('uuid') or request.POST.get('uuid'))
 
     if request.GET.get('show_console') == 'true':
         show_console = True
     else:
         show_console = False
 
-    if request.GET.get('action') == 'anticipate':
+    # A state change must be a POST (the template sends the CSRF token with it).
+    if request.method == 'POST' and request.POST.get('action') == 'anticipate':
         if not backup.success and not backup.error:
             backup.next_retry = timezone.now()
-            backup.save()
+            backup.save(update_fields=['next_retry', 'updated'])
             messages.success(request, 'Backup task anticipated|Backup task will be retried shortly')
         else:
             messages.warning(request, 'Backup task not anticipated|Task is already completed')
@@ -247,36 +254,58 @@ def view_backup_download(request):
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     backup = get_object_or_404(RouterBackup, uuid=request.GET.get('uuid'))
     if request.GET.get('type') == 'text':
-        response = HttpResponse(backup.backup_text, content_type='text/plain')
+        if not backup.backup_text:
+            # Without content there is no file to download; an empty response
+            # used to be offered with a broken file name.
+            raise Http404('This backup has no text configuration')
+        response = HttpResponse(backup.backup_text, content_type='text/plain; charset=utf-8')
         if backup.backup_text_filename:
             filename = backup.backup_text_filename
         else:
             filename = gen_backup_name(backup)
             filename += f'.missing_backup_name.{get_router_backup_file_extension(backup.router.router_type)["text"]}'
-        print(filename)
         response['Content-Disposition'] = f'attachment; filename={filename}'
         return response
     elif request.GET.get('type') == 'binary':
-        response = FileResponse(backup.backup_binary, as_attachment=True)
-        return response
+        if not backup.backup_binary or not backup.backup_binary.name:
+            raise Http404('This backup has no binary file')
+        try:
+            file_exists = backup.backup_binary.storage.exists(backup.backup_binary.name)
+        except Exception:
+            file_exists = False
+        if not file_exists:
+            raise Http404('The binary file of this backup is missing')
+        return FileResponse(backup.backup_binary.open('rb'), as_attachment=True)
     else:
         raise Http404
 
 
 @login_required()
+@require_POST
 def view_backup_delete(request):
     if not UserAcl.objects.filter(user=request.user).filter(user_level__gte=30).exists():
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
-    backup = get_object_or_404(RouterBackup, uuid=request.GET.get('uuid'))
+    backup = get_object_or_404(RouterBackup, uuid=request.POST.get('uuid'))
     router = backup.router
     redirect_url = f'/router/details/?uuid={backup.router.uuid}'
-    if request.GET.get('confirmation') == f'delete{backup.id}':
+    if request.POST.get('confirmation') == f'delete{backup.id}':
         backup.delete()
         messages.success(request, 'Backup deleted successfully')
-        if router.routerstatus.backup_lock:
-            if not RouterBackup.objects.filter(router=router, success=False, error=False).exists():
-                router.routerstatus.backup_lock = None
-                router.routerstatus.save()
+        router_status, _ = RouterStatus.objects.get_or_create(router=router)
+        changed_fields = []
+        if router_status.backup_lock and not RouterBackup.objects.filter(
+                router=router, success=False, error=False).exists():
+            router_status.backup_lock = None
+            changed_fields.append('backup_lock')
+        # The user removed the last unfinished task of this router: there is no
+        # failure evidence left, so retention must not keep every old backup.
+        if router_status.last_backup_failed and not RouterBackup.objects.filter(
+                router=router, success=False).exists():
+            router_status.last_backup_failed = None
+            changed_fields.append('last_backup_failed')
+        if changed_fields:
+            changed_fields.append('updated')
+            router_status.save(update_fields=changed_fields)
         return redirect(redirect_url)
     else:
         messages.warning(request, 'Backup not deleted|Invalid confirmation')

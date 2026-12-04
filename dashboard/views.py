@@ -81,8 +81,11 @@ def view_status(request):
         'total_router_count':Router.objects.all().count(),
         'router_enabled_count': Router.objects.filter(enabled=True).count(),
         'router_disabled_count': Router.objects.filter(enabled=False).count(),
-        'router_online_count': RouterStatus.objects.filter(status_online=True, router__monitoring=True).count(),
-        'router_offline_count': RouterStatus.objects.filter(status_online=False, router__monitoring=True).count(),
+        # Disabled devices are not monitored, so they belong in neither count
+        'router_online_count': RouterStatus.objects.filter(
+            status_online=True, router__monitoring=True, router__enabled=True).count(),
+        'router_offline_count': RouterStatus.objects.filter(
+            status_online=False, router__monitoring=True, router__enabled=True).count(),
         'router_not_monitored_count': Router.objects.filter(enabled=True, monitoring=False).count(),
         'update_state': update_state_counts(),
         'routerfleet_version': settings.ROUTERFLEET_VERSION,

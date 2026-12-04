@@ -2,6 +2,7 @@ import datetime
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.db.models import Q, ProtectedError
 from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
@@ -11,9 +12,10 @@ from audit_log.bulk import suspend
 from router_manager.models import Router
 from routerlib.decorators import cron_endpoint
 from user_manager.models import UserAcl
-from .command_functions import build_verification_expectations, create_jobs_from_schedules, \
-    execute_command_task, create_manual_job, abort_command_task, abort_tasks_of_schedule, \
-    abort_tasks_of_command, abort_tasks_of_variant
+from .command_functions import build_verification_expectations, claim_command_task, \
+    create_jobs_from_schedules, execute_command_task, create_manual_job, abort_command_task, \
+    abort_tasks_of_schedule, reset_stale_command_tasks, abort_tasks_of_command, \
+    abort_tasks_of_variant
 from .forms import CommandForm, CommandVariantForm, CommandScheduleForm, CommandExecuteForm, \
     ScheduleDefaultsForm
 from .models import Command, CommandVariant, CommandSchedule, CommandJob, CommandTask, \
@@ -21,63 +23,71 @@ from .models import Command, CommandVariant, CommandSchedule, CommandJob, Comman
 
 
 def create_default_commands():
-    new_command = Command.objects.create(
-        name='Show Version',
-        description = "Collects and displays version information for your routers. This command is commonly used to gather details about the router model, software version, uptime, and hardware.",
-        enabled=True,
-        capture_output=True,
-        max_retry=3,
-        retry_interval=30,
-    )
-    for router_type in ['routeros', 'routeros-branded']:
-        CommandVariant.objects.create(
-            command=new_command, router_type=router_type, enabled=True,
-            payload='/system resource print\n/system package print'
-        )
-    CommandVariant.objects.create(
-        command=new_command, router_type='openwrt', enabled=True,
-        payload='uname -a\ncat /etc/openwrt_release\nubus call system board'
-    )
-    CommandVariant.objects.create(
-        command=new_command, router_type='ubiquiti-airos', enabled=True,
-        payload='uname -a\ncat /etc/version\ncat /proc/uptime'
-    )
+    """Creates the two commands an empty installation starts with.
 
-    new_command = Command.objects.create(
-        name='Update Router Firmware',
-        description = "Updates the router's firmware to the latest version. This command is essential for maintaining security and performance by ensuring that your routers are running the most recent software.",
-        enabled=True,
-        capture_output=True,
-        max_retry=3,
-        retry_interval=30,
-        verify_timeout=600,
-        verify_interval=30,
-    )
-    for router_type in ['routeros', 'routeros-branded']:
-        CommandVariant.objects.create(
-            command=new_command, router_type=router_type, enabled=True,
-            # The download is a step of its own, so a missing update file is
-            # visible in the output instead of only failing the install.
-            # The menu path is written with spaces, not with slashes: RouterOS 6
-            # does not accept the slash form for a command, and a variant is per
-            # router type, so it has to be the form both 6 and 7 understand.
-            payload='/system package update set channel=long-term\n'
-                    '/system package update check-for-updates\n'
-                    ':delay 5s\n'
-                    # The version to install depends on the channel that was just
-                    # set, so the router has to report it: the version known to
-                    # RouterFleet belongs to the channel from before
-                    ':put ("expected-version=" . [/system package update get latest-version])\n'
-                    '/system package update download\n'
-                    '/system package update install',
-            # The install reboots the router, so the only reliable proof is the
-            # version it reports once it is back online. The print and the
-            # explicit line both write the version the same way, so the
-            # expectation matches either of them
-            verify_payload='/system package update print\n'
-                           ':put ("installed-version: " . [/system resource get version])',
-            verify_expect='installed-version: {{ expected_version }}',
-        )
+    Called while a page is rendered, so two requests can arrive here at the
+    same time. get_or_create makes that harmless: the second one finds what the
+    first one made instead of failing on the unique name or creating a second
+    copy of the default set.
+    """
+    with transaction.atomic():
+        show_version, _ = Command.objects.get_or_create(
+            name='Show Version',
+            defaults={
+                'description': "Collects and displays version information for your routers. This command is commonly used to gather details about the router model, software version, uptime, and hardware.",
+                'enabled': True,
+                'capture_output': True,
+                'max_retry': 3,
+                'retry_interval': 30,
+            })
+        for router_type, payload in (
+                ('routeros', '/system resource print\n/system package print'),
+                ('routeros-branded', '/system resource print\n/system package print'),
+                ('openwrt', 'uname -a\ncat /etc/openwrt_release\nubus call system board'),
+                ('ubiquiti-airos', 'uname -a\ncat /etc/version\ncat /proc/uptime')):
+            CommandVariant.objects.get_or_create(
+                command=show_version, router_type=router_type,
+                defaults={'enabled': True, 'payload': payload},
+            )
+
+        update_firmware, _ = Command.objects.get_or_create(
+            name='Update Router Firmware',
+            defaults={
+                'description': "Updates the router's firmware to the latest version. This command is essential for maintaining security and performance by ensuring that your routers are running the most recent software.",
+                'enabled': True,
+                'capture_output': True,
+                'max_retry': 3,
+                'retry_interval': 30,
+                'verify_timeout': 600,
+                'verify_interval': 30,
+            })
+        for router_type in ('routeros', 'routeros-branded'):
+            CommandVariant.objects.get_or_create(
+                command=update_firmware, router_type=router_type,
+                defaults={
+                    'enabled': True,
+                    # The download is a step of its own, so a missing update file is
+                    # visible in the output instead of only failing the install.
+                    # The menu path is written with spaces, not with slashes: RouterOS 6
+                    # does not accept the slash form for a command, and a variant is per
+                    # router type, so it has to be the form both 6 and 7 understand.
+                    'payload': '/system package update set channel=long-term\n'
+                               '/system package update check-for-updates\n'
+                               ':delay 5s\n'
+                               # The version to install depends on the channel that was just
+                               # set, so the router has to report it: the version known to
+                               # RouterFleet belongs to the channel from before
+                               ':put ("expected-version=" . [/system package update get latest-version])\n'
+                               '/system package update download\n'
+                               '/system package update install',
+                    # The install reboots the router, so the only reliable proof is the
+                    # version it reports once it is back online. The print and the
+                    # explicit line both write the version the same way, so the
+                    # expectation matches either of them
+                    'verify_payload': '/system package update print\n'
+                                      ':put ("installed-version: " . [/system resource get version])',
+                    'verify_expect': 'installed-version: {{ expected_version }}',
+                })
     return
 
 
@@ -416,6 +426,11 @@ def view_manage_command_schedule(request):
             stopped = abort_tasks_of_schedule(saved, request.user, reason)
 
         messages.success(request, 'Schedule saved successfully' + stopped_message(stopped))
+        if saved.enabled and not saved.next_run:
+            # An enabled schedule without a next run is not an error (a
+            # one-time run that already happened, an end date that has passed),
+            # but it must not look as if it were waiting for one.
+            messages.warning(request, f'No next run|{saved.state_note}')
         return redirect(f'/fleet_commander/command/details/?uuid={command.uuid}')
 
     form_description_content = '''
@@ -600,14 +615,14 @@ def view_abort_command_job(request):
         return redirect(f'/fleet_commander/job/details/?uuid={job.uuid}')
 
     stopped = 0
-    for task in job.tasks.filter(status='pending'):
+    for task in job.tasks.filter(status__in=('pending', 'running')):
         if abort_command_task(task, request.user):
             stopped += 1
 
     if stopped:
-        messages.success(request, f'Job stopped|{stopped} pending tasks of this job were aborted')
+        messages.success(request, f'Job stopped|{stopped} unfinished tasks of this job were aborted')
     else:
-        messages.warning(request, 'Job not stopped|This job has no pending tasks left')
+        messages.warning(request, 'Job not stopped|This job has no unfinished tasks left')
 
     return redirect(f'/fleet_commander/job/details/?uuid={job.uuid}')
 
@@ -620,9 +635,15 @@ def view_cron_create_command_jobs(request):
 
 @cron_endpoint
 def view_cron_perform_command_tasks(request):
-    data = {'tasks_performed': 0}
+    data = {'tasks_performed': 0, 'tasks_skipped': 0, 'stale_tasks_reset': 0}
     max_execution_time = 45
     execution_start_time = timezone.now()
+
+    # A task that was running when its process died would stay running forever
+    # and keep its job open. The backup housekeeping does the same; running it
+    # here as well means an installation whose housekeeping is slower still
+    # recovers on the next tick.
+    data['stale_tasks_reset'] = reset_stale_command_tasks()
 
     pending_tasks = CommandTask.objects.filter(
         status='pending',
@@ -637,7 +658,14 @@ def view_cron_perform_command_tasks(request):
     ).select_related('job__command', 'router', 'command_variant')
 
     for task in pending_tasks:
-        execute_command_task(task)
+        # Claiming is one conditional UPDATE, so an overlapping cron request
+        # that read the same task gets nothing here and leaves it alone.
+        claim_token = claim_command_task(task)
+        if not claim_token:
+            data['tasks_skipped'] += 1
+            continue
+
+        execute_command_task(task, claim_token=claim_token)
         data['tasks_performed'] += 1
 
         if timezone.now() - execution_start_time > datetime.timedelta(seconds=max_execution_time):

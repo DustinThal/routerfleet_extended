@@ -1,6 +1,7 @@
 import time
 from datetime import datetime, timedelta
 
+from django.db import transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
@@ -8,39 +9,45 @@ from django.utils import timezone
 from audit_log.bulk import collect
 from backup.models import BackupProfile
 from backup_data.models import RouterBackup
-from message_center.functions import notify_backup_fail, notify_backup_task_lock_expired
-from message_center.models import Message
+from message_center.functions import notify_backup_fail
+from message_center.models import Message, MessageChannel
 from router_manager.models import Router, BackupSchedule, RouterStatus
-from routerlib.backup_functions import perform_backup, append_task_console_output
+from routerlib.backup_functions import (
+    perform_backup, append_task_console_output, handle_backup_failure,
+)
 from routerlib.decorators import cron_endpoint
 
 
 def next_weekday(now, weekday, hour):
-    now = timezone.localtime(timezone.now())
-    days_ahead = weekday - now.weekday()
-    if days_ahead < 0 or (days_ahead == 0 and now.hour >= hour):
+    local_now = timezone.localtime(now)
+    days_ahead = weekday - local_now.weekday()
+    if days_ahead < 0 or (days_ahead == 0 and local_now.hour >= hour):
         days_ahead += 7
-    next_backup = now + timedelta(days=days_ahead)
+    next_backup = local_now + timedelta(days=days_ahead)
     next_backup = next_backup.replace(hour=hour, minute=0, second=0, microsecond=0)
     return next_backup
 
 
 def find_next_active_day(start_date, active_days, backup_hour):
-    now = timezone.localtime()
-    for i in range(7):
+    reference = timezone.localtime(start_date)
+    # Eight days, not seven: when today is the only active weekday and its hour
+    # has passed, the next slot is that same weekday a week later.
+    for i in range(8):
         potential_date = timezone.localtime(start_date + timedelta(days=i))
         weekday = potential_date.weekday()
         if active_days[weekday]:
             next_active_date = potential_date.replace(hour=backup_hour, minute=0, second=0, microsecond=0)
-            if next_active_date > now:
+            if next_active_date > reference:
                 return next_active_date
-            if i == 0 and now.hour >= backup_hour:
-                continue
     return None
 
 
 def calculate_next_backup(backup_profile):
     now = timezone.now()
+    # The schedule fields describe wall-clock times, so the month and year have
+    # to be the local ones. Using the UTC month would skip a month around the
+    # turn of a month in a non-UTC time zone.
+    local_now = timezone.localtime(now)
 
     if backup_profile.daily_backup:
         weekdays_enabled = [
@@ -63,13 +70,16 @@ def calculate_next_backup(backup_profile):
         next_weekly_backup = None
 
     if backup_profile.monthly_backup:
-        potential_monthly_backup = datetime(year=now.year, month=now.month, day=backup_profile.monthly_day,
-                                            hour=backup_profile.monthly_hour, tzinfo=timezone.get_current_timezone())
-        if potential_monthly_backup <= now:
-            month_increment = 1 if now.month < 12 else -11
-            year_increment = 0 if now.month < 12 else 1
-            next_monthly_backup = potential_monthly_backup.replace(year=now.year + year_increment,
-                                                                   month=now.month + month_increment)
+        potential_monthly_backup = datetime(year=local_now.year, month=local_now.month,
+                                            day=backup_profile.monthly_day,
+                                            hour=backup_profile.monthly_hour,
+                                            tzinfo=timezone.get_current_timezone())
+        if potential_monthly_backup <= local_now:
+            if local_now.month == 12:
+                next_year, next_month = local_now.year + 1, 1
+            else:
+                next_year, next_month = local_now.year, local_now.month + 1
+            next_monthly_backup = potential_monthly_backup.replace(year=next_year, month=next_month)
         else:
             next_monthly_backup = potential_monthly_backup
     else:
@@ -98,15 +108,35 @@ def view_cron_generate_backup_schedule(request):
         backup_schedule_list = BackupSchedule.objects.filter(router__backup_profile=backup_profile)
         next_daily_backup, next_weekly_backup, next_monthly_backup = calculate_next_backup(backup_profile)
 
-        if backup_profile.daily_backup and not next_daily_backup:
-            backup_profile.profile_error_information = 'Error calculating next daily backup. Check profile settings'
-            backup_profile.save()
-        if backup_profile.weekly_backup and not next_weekly_backup:
-            backup_profile.profile_error_information = 'Error calculating next weekly backup. Check profile settings'
-            backup_profile.save()
-        if backup_profile.monthly_backup and not next_monthly_backup:
-            backup_profile.profile_error_information = 'Error calculating next monthly backup. Check profile settings'
-            backup_profile.save()
+        weekdays_enabled = [
+            backup_profile.daily_day_monday,
+            backup_profile.daily_day_tuesday,
+            backup_profile.daily_day_wednesday,
+            backup_profile.daily_day_thursday,
+            backup_profile.daily_day_friday,
+            backup_profile.daily_day_saturday,
+            backup_profile.daily_day_sunday,
+        ]
+        error_message = None
+        # A daily backup without any enabled weekday is the only setting that
+        # cannot be scheduled. A day whose hour has passed today still has a slot
+        # next week, so it is not an error.
+        if backup_profile.daily_backup and not any(weekdays_enabled):
+            error_message = 'Error calculating next daily backup. No weekday is enabled'
+        elif backup_profile.weekly_backup and not next_weekly_backup:
+            error_message = 'Error calculating next weekly backup. Check profile settings'
+        elif backup_profile.monthly_backup and not next_monthly_backup:
+            error_message = 'Error calculating next monthly backup. Check profile settings'
+
+        if error_message:
+            if backup_profile.profile_error_information != error_message:
+                backup_profile.profile_error_information = error_message
+                backup_profile.save(update_fields=['profile_error_information', 'updated'])
+        elif backup_profile.profile_error_information:
+            # The calculation works again: do not leave an old warning on the
+            # profile for a setting that has since been corrected.
+            backup_profile.profile_error_information = ''
+            backup_profile.save(update_fields=['profile_error_information', 'updated'])
 
         if backup_profile.daily_backup:
             daily_schedule_list = backup_schedule_list.filter(next_daily_backup__isnull=True)
@@ -150,28 +180,54 @@ def view_cron_generate_backup_schedule(request):
 
 
 def create_backup_tasks_from_schedule_list(schedule_list, schedule_type):
-    tasks_created = 0
-    for schedule in schedule_list:
-        if schedule_type == 'daily':
-            schedule_time = schedule.next_daily_backup
-            schedule.next_daily_backup = None
-        elif schedule_type == 'weekly':
-            schedule_time = schedule.next_weekly_backup
-            schedule.next_weekly_backup = None
-        elif schedule_type == 'monthly':
-            schedule_time = schedule.next_monthly_backup
-            schedule.next_monthly_backup = None
-        else:
-            return
-        schedule.save()
+    schedule_field = {
+        'daily': 'next_daily_backup',
+        'weekly': 'next_weekly_backup',
+        'monthly': 'next_monthly_backup',
+    }.get(schedule_type)
+    if schedule_field is None:
+        return 0
 
-        backup = RouterBackup.objects.create(
-            router=schedule.router, schedule_time=schedule_time, schedule_type=schedule_type
-        )
-        tasks_created += 1
-        backup.save()
-        backup.router.routerstatus.backup_lock = backup.schedule_time
-        backup.router.routerstatus.save()
+    tasks_created = 0
+    # The pk list is taken first and every schedule is locked again below: two
+    # overlapping cron runs then see the same slot only once, because the second
+    # one waits for the first transaction and finds the slot cleared.
+    if hasattr(schedule_list, 'values_list'):
+        schedule_pks = list(schedule_list.values_list('pk', flat=True))
+    else:
+        schedule_pks = [schedule.pk for schedule in schedule_list]
+    for schedule_pk in schedule_pks:
+        with transaction.atomic():
+            schedule = BackupSchedule.objects.select_for_update().filter(pk=schedule_pk).first()
+            if schedule is None:
+                continue
+            schedule_time = getattr(schedule, schedule_field)
+            now = timezone.now()
+            if schedule_time is None or schedule_time > now:
+                continue
+
+            router_status, _ = RouterStatus.objects.get_or_create(router=schedule.router)
+            router_status = RouterStatus.objects.select_for_update().get(pk=router_status.pk)
+            # A backup or a command already owns this router. Leave the schedule
+            # alone so a later cron run creates the task once it is free.
+            if router_status.backup_lock is not None or router_status.command_lock is not None:
+                continue
+            if RouterBackup.objects.filter(router=schedule.router, success=False, error=False).exists():
+                continue
+
+            # Create the task first, then clear the slot. If anything fails in
+            # between, the transaction rolls back and the slot is still there.
+            RouterBackup.objects.create(
+                router=schedule.router, schedule_time=schedule_time, schedule_type=schedule_type
+            )
+            setattr(schedule, schedule_field, None)
+            schedule.save(update_fields=[schedule_field, 'updated'])
+
+            # The lock marks when this task was created, not the (possibly old)
+            # scheduled time it is for.
+            router_status.backup_lock = now
+            router_status.save(update_fields=['backup_lock', 'updated'])
+            tasks_created += 1
 
     return tasks_created
 
@@ -214,26 +270,89 @@ def view_cron_create_backup_tasks(request):
     return JsonResponse(data)
 
 
+STALE_TASK_LOCK_AGE = timedelta(hours=6)
+
+
+def _release_stale_task_locks():
+    """Release locks of tasks that have not written output for six hours.
+
+    A running task refreshes ``task_lock`` with every line it writes (see
+    ``append_task_console_output``), so an old lock belongs to a process that is
+    gone or hung and not to a backup that is still working. Only the exact old
+    value is cleared; if the task refreshed or released the lock in the
+    meantime, the conditional UPDATE matches nothing and the task is left alone.
+    """
+    max_backup_task_lock = timezone.now() - STALE_TASK_LOCK_AGE
+    released = 0
+    for backup in RouterBackup.objects.filter(
+            task_lock__lt=max_backup_task_lock, success=False, error=False):
+        cleared = RouterBackup.objects.filter(
+            pk=backup.pk, task_lock=backup.task_lock, success=False, error=False,
+        ).update(task_lock=None)
+        if not cleared:
+            continue
+        backup.task_lock = None
+        released += 1
+        # Only the lock is released. The backup did not fail; it is queued again.
+        append_task_console_output(
+            backup,
+            '### WARNING: Backup task lock expired after six hours without output. '
+            'The lock was released so the task can run again. The task was not '
+            'marked as failed; check the router and the task console if this '
+            'keeps happening.',
+        )
+        _notify_backup_task_lock_expired(backup)
+    return released
+
+
 @cron_endpoint
 def view_cron_perform_backup_tasks(request):
     data = {
-        'backup_tasks_performed': 0
+        'backup_tasks_performed': 0,
     }
     max_execution_time = 45  # seconds
     execution_start_time = timezone.now()
-    pending_backup_list = RouterBackup.objects.filter(success=False, error=False, task_lock__isnull=True).filter(
+    _release_stale_task_locks()
+    pending_backup_list = RouterBackup.objects.filter(
+        success=False, error=False, task_lock__isnull=True,
+        # A firmware update or another command owns the device: do not open a
+        # second SSH session next to it.
+        router__routerstatus__command_lock__isnull=True,
+    ).filter(
         Q(schedule_time__lte=timezone.now(), next_retry__isnull=True) | Q(next_retry__lte=timezone.now())
     ).filter(
         Q(router__monitoring=False) | Q(router__monitoring=True, router__routerstatus__status_online=True)
     )
 
     for backup in pending_backup_list:
-        backup.task_lock = timezone.now()
-        backup.save(update_fields=["task_lock"])
-        perform_backup(backup)
-        data['backup_tasks_performed'] += 1
-        backup.task_lock = None
-        backup.save(update_fields=["task_lock"])
+        claimed_at = timezone.now()
+        # Claim atomically. Two cron runs that selected the same row both reach
+        # this line, but only the one whose UPDATE matches task_lock IS NULL
+        # gets a row back and may perform the backup.
+        claimed = RouterBackup.objects.filter(
+            pk=backup.pk, success=False, error=False, task_lock__isnull=True,
+        ).update(task_lock=claimed_at)
+        if claimed != 1:
+            continue
+
+        backup.task_lock = claimed_at
+        try:
+            perform_backup(backup)
+            data['backup_tasks_performed'] += 1
+        except Exception as exc:
+            # One broken device or task must not stop the others in this run.
+            # A task that already recorded a result must not be turned into a
+            # failure by a later exception.
+            if not backup.success and not backup.error:
+                try:
+                    handle_backup_failure(backup, f'Unexpected backup failure: {exc}')
+                except Exception:
+                    pass
+        finally:
+            # The task only changes the lock here, so a full save() (and the
+            # hash comparison it does) is not needed. Release it in every case,
+            # including an exception, or the task stays locked forever.
+            RouterBackup.objects.filter(pk=backup.pk).update(task_lock=None)
 
         profile = backup.router.backup_profile
         if profile and profile.backup_interval >= 60:
@@ -250,10 +369,36 @@ def view_cron_perform_backup_tasks(request):
     return JsonResponse(data)
 
 
+def _notify_backup_task_lock_expired(router_backup):
+    """Tell the channels that asked for backup failure notifications.
+
+    ``message_center.notify_backup_task_lock_expired`` sends to every enabled
+    channel and ignores ``backup_fail``. The lock warning is a backup problem, so
+    it follows the same per-channel setting as a failed backup.
+    """
+    message_channel_list = MessageChannel.objects.filter(enabled=True, backup_fail=True)
+    if not message_channel_list.exists():
+        return
+
+    error_message = (
+        f'TASK LOCK EXPIRED: Backup task lock expired for backup {router_backup.id} '
+        f'of router {router_backup.router.name} ({router_backup.router.address}). '
+        'The lock was released so the task can be picked up again; the task was '
+        'not marked as failed. Please check the router if this keeps happening.'
+    )
+    if router_backup.error_message:
+        error_message += f'\n\nError message: {router_backup.error_message}'
+    for message_channel in message_channel_list:
+        Message.objects.create(
+            channel=message_channel,
+            subject=f'Backup lock expired: {router_backup.id}',
+            message=error_message,
+        )
+
+
 @cron_endpoint
 def view_cron_housekeeping(request):
     max_backup_task_age = timezone.now() - timedelta(hours=18)
-    max_backup_task_lock = timezone.now() - timedelta(hours=6)
     max_command_lock_age = timezone.now() - timedelta(hours=2)
     data = {
         'backup_tasks_expired': 0,
@@ -263,12 +408,11 @@ def view_cron_housekeeping(request):
         'messages_removed': 0,
     }
 
-    for backup in RouterBackup.objects.filter(task_lock__lt=max_backup_task_lock, success=False, error=False):
-        backup.task_lock = None
-        backup.save(update_fields=["task_lock"])
-        data['backup_task_locks_expired'] += 1
-        append_task_console_output(backup, '### WARNING: Backup task expired. This likely means that the backup task has been running for too long and has been marked as failed. Please check the router and the backup task for more details.')
-        notify_backup_task_lock_expired(backup)
+    data['backup_task_locks_expired'] = _release_stale_task_locks()
+    # Tasks that are still pending when this sweep starts must not be removed by
+    # retention even if the expiry loop below marks them failed in this same run.
+    pending_backup_ids = list(
+        RouterBackup.objects.filter(success=False, error=False).values_list('id', flat=True))
 
     for backup in RouterBackup.objects.filter(created__lt=max_backup_task_age, success=False, error=False, task_lock__isnull=True):
         backup.error = True
@@ -285,14 +429,16 @@ def view_cron_housekeeping(request):
 
     for router_status in RouterStatus.objects.filter(backup_lock__lt=max_backup_task_age):
         if not RouterBackup.objects.filter(router=router_status.router, success=False, error=False).exists():
+            # This is only a forgotten lock, not a failed backup. Recording a
+            # failure here would keep the router's backups from retention until
+            # the next successful backup, which may never come.
             router_status.backup_lock = None
-            router_status.last_backup_failed = timezone.now()
-            router_status.save()
+            router_status.save(update_fields=['backup_lock', 'updated'])
             data['backup_locks_removed'] += 1
 
     for router_status in RouterStatus.objects.filter(command_lock__lt=max_command_lock_age):
         router_status.command_lock = None
-        router_status.save()
+        router_status.save(update_fields=['command_lock', 'updated'])
         data['command_locks_removed'] += 1
 
     # The whole sweep is one entry in the change log, with what it removed. Nothing
@@ -305,8 +451,19 @@ def view_cron_housekeeping(request):
             else:
                 backup_list = RouterBackup.objects.filter(router__backup_profile=backup_profile)
 
+            # A pending task has no result yet. It must never be deleted by
+            # retention, and it is not an error either.
+            backup_list = backup_list.filter(Q(success=True) | Q(error=True))
+            if pending_backup_ids:
+                backup_list = backup_list.exclude(pk__in=pending_backup_ids)
+
             if backup_profile.retain_backups_on_error:
-                backup_list = backup_list.filter(router__routerstatus__last_backup_failed__isnull=True)
+                # Keep the good configurations of a router whose latest attempt
+                # failed, but let retention remove the failed attempts themselves.
+                # If the failed rows were protected too, the newest one would
+                # protect itself forever and the marker would never be cleared.
+                backup_list = backup_list.filter(
+                    Q(router__routerstatus__last_backup_failed__isnull=True) | Q(error=True))
 
             for schedule_type, retention_days in (
                     ('instant', backup_profile.instant_retention),
@@ -325,5 +482,13 @@ def view_cron_housekeeping(request):
         # What a cascade took with it was not a message, so the report counts the
         # messages themselves
         data['messages_removed'] = removed[1].get(Message._meta.label, 0)
+
+    # The failure marker can outlive the failed task: retention above is allowed
+    # to remove old error rows. Once a router has no unfinished task left there
+    # is no current failure to protect, so normal retention can resume.
+    for router_status in RouterStatus.objects.filter(last_backup_failed__isnull=False):
+        if not RouterBackup.objects.filter(router=router_status.router, success=False).exists():
+            router_status.last_backup_failed = None
+            router_status.save(update_fields=['last_backup_failed', 'updated'])
 
     return JsonResponse(data)

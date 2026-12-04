@@ -1,6 +1,7 @@
 from django.db import models
 from router_manager.models import Router
 from backup_data.models import RouterBackup
+from routerlib.encryption import EncryptedTextField
 import uuid
 
 
@@ -23,7 +24,8 @@ class MessageChannel(models.Model):
         )
     )
     destination = models.CharField(max_length=100, blank=True, null=True)
-    token = models.CharField(max_length=100, blank=True, null=True)
+    # Fernet ciphertext is longer than the plaintext, so this is a TextField.
+    token = EncryptedTextField(blank=True, null=True)
 
     status_change_offline = models.BooleanField(default=True)
     status_change_online = models.BooleanField(default=True)

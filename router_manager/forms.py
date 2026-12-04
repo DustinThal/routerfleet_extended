@@ -13,12 +13,20 @@ class RouterForm(forms.ModelForm):
 
     class Meta:
         model = Router
-        fields = ['name', 'port', 'address', 'username', 'password', 'ssh_key', 'monitoring', 'router_type', 'enabled', 'backup_profile']
+        fields = ['name', 'port', 'address', 'username', 'password', 'ssh_key', 'monitoring', 'router_type', 'enabled', 'backup_profile', 'ssh_host_key']
 
     def __init__(self, *args, **kwargs):
         super(RouterForm, self).__init__(*args, **kwargs)
         self.helper = FormHelper()
         self.helper.form_method = 'post'
+        # Pinned by the first connection or by "manage.py trust_ssh_host_key";
+        # editing it by hand would only be a way to break the pin.
+        self.fields['ssh_host_key'].disabled = True
+        self.fields['ssh_host_key'].required = False
+        self.fields['ssh_host_key'].label = 'Trusted SSH host key'
+        self.fields['ssh_host_key'].help_text = (
+            'The device is refused when it presents another key. Refresh it with '
+            '"manage.py trust_ssh_host_key".')
         if self.instance.pk:
             delete_html = "<a href='javascript:void(0)' class='btn btn-outline-danger' data-command='delete' onclick='openCommandDialog(this)'>Delete</a>"
             if self.instance.password:
@@ -44,6 +52,7 @@ class RouterForm(forms.ModelForm):
 
             'backup_profile',
             'router_type',
+            'ssh_host_key',
             'monitoring',
             'enabled',
             Row(
@@ -106,8 +115,18 @@ class RouterForm(forms.ModelForm):
         if ssh_key and not password:
             cleaned_data['password'] = ''
 
+        # When the device already has a pinned key, the test has to honour it:
+        # otherwise saving a router would happily validate a different host. A
+        # changed address or port is a different endpoint, so its pin does not
+        # apply; the view forgets the old key in that case.
+        expected_host_key = None
+        if (self.instance.pk and self.instance.ssh_host_key
+                and (self.instance.address or '').lower() == cleaned_data.get('address')
+                and self.instance.port == port):
+            expected_host_key = self.instance.ssh_host_key
         test_authentication_success, test_authentication_message = test_authentication(
-            router_type, cleaned_data['address'], port, username, cleaned_data['password'], ssh_key
+            router_type, cleaned_data['address'], port, username, cleaned_data['password'], ssh_key,
+            expected_host_key=expected_host_key,
         )
         if not test_authentication_success:
             if test_authentication_message:

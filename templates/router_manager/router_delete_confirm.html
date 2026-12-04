@@ -1,0 +1,35 @@
+{% extends 'base.html' %}
+
+{% block content %}
+    <div class='row'>
+        <div class='col-lg-6'>
+            <div class="card card-danger card-outline">
+                <div class="card-header">
+                    <h3 class="card-title">Delete {{ router.name }}</h3>
+                </div>
+                <div class="card-body">
+                    <p>
+                        This router has <b>{{ backup_count }}</b> backup{{ backup_count|pluralize }}
+                        in its history. Deleting the router deletes
+                        {{ backup_count|pluralize:"that backup,those backups" }} too; there is no
+                        way to get the configuration back from RouterFleet afterwards.
+                    </p>
+                    <p class="text-muted">
+                        Download anything you need from the backup history first, or cancel and
+                        keep the router.
+                    </p>
+                    <form method="post" action="?uuid={{ router.uuid }}" class="d-inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="delete">
+                        <input type="hidden" name="confirmation" value="delete">
+                        <input type="hidden" name="delete_backups" value="delete">
+                        <button type="submit" class="btn btn-danger">
+                            Delete the router and its {{ backup_count }} backup{{ backup_count|pluralize }}
+                        </button>
+                    </form>
+                    <a class="btn btn-secondary" href="/router/details/?uuid={{ router.uuid }}">Cancel</a>
+                </div>
+            </div>
+        </div>
+    </div>
+{% endblock %}

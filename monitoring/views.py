@@ -68,10 +68,13 @@ def view_export_router_list(request):
 
     router_list = {}
     for router in query_router_list:
+        # A router that predates the status table has no row; it would make the
+        # whole export fail instead of simply reporting the device as offline.
+        router_status, _ = RouterStatus.objects.get_or_create(router=router)
         router_list[str(router.uuid)] = {
             'address': router.address,
             'name': router.name,
-            'online': router.routerstatus.status_online,
+            'online': router_status.status_online,
             'uuid': str(router.uuid),
         }
     data = {
@@ -85,31 +88,32 @@ def view_update_router_status(request):
     if not monitoring_authorized(request, min_level=20, state_change=True):
         return JsonResponse({'error': 'Not authenticated'}, status=403)
     router = Router.objects.get(uuid=request.GET.get('uuid'))
+    router_status, _ = RouterStatus.objects.get_or_create(router=router)
     new_status = request.GET.get('status')
-    if router.routerstatus.status_online:
+    if router_status.status_online:
         current_status = 'online'
     else:
         current_status = 'offline'
     if new_status not in ['online', 'offline']:
         return JsonResponse({'status': 'error', 'error_message': 'Invalid status'}, status=400)
     if new_status == 'online':
-        router.routerstatus.status_online = True
+        router_status.status_online = True
     else:
-        router.routerstatus.status_online = False
-    router.routerstatus.save()
+        router_status.status_online = False
+    router_status.save()
 
     if current_status != new_status:
         if new_status == 'online':
-            router.routerstatus.status_online = True
+            router_status.status_online = True
             downtime = RouterDownTime.objects.filter(router=router, end_time=None).first()
             if downtime:
                 downtime.end_time = timezone.now()
                 downtime.save()
         else:
-            router.routerstatus.status_online = False
+            router_status.status_online = False
             downtime = RouterDownTime.objects.create(router=router, start_time=timezone.now())
-        router.routerstatus.last_status_change = timezone.now()
-        router.routerstatus.save()
+        router_status.last_status_change = timezone.now()
+        router_status.save()
         if downtime:
             RouterDownTime.objects.filter(router=router, end_time=None).exclude(uuid=downtime.uuid).delete()
         notify_router_status_update(router)

@@ -19,6 +19,7 @@ services:
     environment:
       - SERVER_ADDRESS=${SERVER_ADDRESS}
       - DEBUG_MODE=${DEBUG_MODE}
+      - HTTPS_REDIRECT_POLICY=${HTTPS_REDIRECT_POLICY}
       - DATABASE_ENGINE=${DATABASE_ENGINE}
       - POSTGRES_HOST=${POSTGRES_HOST}
       - POSTGRES_PORT=${POSTGRES_PORT}
@@ -70,6 +71,7 @@ services:
       context: ./containers/nginx
       dockerfile: Dockerfile-nginx
     environment:
+      - SERVER_ADDRESS=${SERVER_ADDRESS}
       - HTTPS_REDIRECT_POLICY=${HTTPS_REDIRECT_POLICY}
       - TZ=${TIMEZONE}
     volumes:

@@ -18,6 +18,7 @@ services:
     environment:
       - SERVER_ADDRESS=${SERVER_ADDRESS}
       - DEBUG_MODE=${DEBUG_MODE}
+      - HTTPS_REDIRECT_POLICY=${HTTPS_REDIRECT_POLICY}
       - DATABASE_ENGINE=${DATABASE_ENGINE}
       - POSTGRES_HOST=${POSTGRES_HOST}
       - POSTGRES_PORT=${POSTGRES_PORT}
@@ -61,6 +62,7 @@ services:
     restart: unless-stopped
     image: ghcr.io/dustinthal/routerfleet-nginx:latest
     environment:
+      - SERVER_ADDRESS=${SERVER_ADDRESS}
       - HTTPS_REDIRECT_POLICY=${HTTPS_REDIRECT_POLICY}
       - TZ=${TIMEZONE}
     volumes:

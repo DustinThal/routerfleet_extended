@@ -5,21 +5,29 @@
         var parts = fullMessage.split("|");
         if (parts.length > 1) {
             $(document).Toasts('create', {
-                {% if message.tags %}
+                {% if message.tags == 'error' %}
+                class: 'bg-danger',
+                {% elif message.tags == 'debug' %}
+                class: 'bg-secondary',
+                {% elif message.tags %}
                 class: 'bg-{{ message.tags }}',
                 {% endif %}
                 title: $('<div>').text(parts[0]).html(),
-                subtitle: $('<div>').text('{{ message.tags }}').html(),
+                subtitle: $('<div>').text('{{ message.tags|default:"" }}').html(),
                 body: $('<div>').text(parts[1]).html(),
                 delay: 10000, 
                 autohide: true, 
             });
         } else {
             $(document).Toasts('create', {
-                {% if message.tags %}
+                {% if message.tags == 'error' %}
+                class: 'bg-danger',
+                {% elif message.tags == 'debug' %}
+                class: 'bg-secondary',
+                {% elif message.tags %}
                 class: 'bg-{{ message.tags }}',
                 {% endif %}
-                subtitle: $('<div>').text('{{ message.tags }}').html(),
+                subtitle: $('<div>').text('{{ message.tags|default:"" }}').html(),
                 body: $('<div>').text(parts[0]).html(),
                 delay: 10000, 
                 autohide: true, 

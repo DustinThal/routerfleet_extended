@@ -7,18 +7,24 @@ register = template.Library()
 
 @register.simple_tag
 def tag_webadmin_version():
-    webadmin_settings, settings_created = WebadminSettings.objects.get_or_create(name='webadmin_settings')
-    if webadmin_settings.current_version != settings.ROUTERFLEET_VERSION:
-        webadmin_settings.current_version = settings.ROUTERFLEET_VERSION
-        webadmin_settings.save()
-    if webadmin_settings.current_version > webadmin_settings.latest_version:
-        webadmin_settings.latest_version = webadmin_settings.current_version
-        webadmin_settings.save()
-    if webadmin_settings.current_version == webadmin_settings.latest_version:
-        webadmin_settings.update_available = False
-        webadmin_settings.save()
+    """The version information for the header, without writing anything.
+
+    This runs while a page is rendered, including pages that are drawn at the
+    same moment as the update cron task. A write here could overwrite what that
+    task just found - so the tag only reads, and a missing settings row is
+    answered from settings instead of being created.
+    """
+    current_version = settings.ROUTERFLEET_VERSION
+    webadmin_settings = WebadminSettings.objects.filter(name='webadmin_settings').first()
+    latest_version = current_version
+    update_available = False
+    if webadmin_settings is not None:
+        # A stored latest version behind the running one is stale, not an update
+        latest_version = max(webadmin_settings.latest_version, current_version)
+        update_available = bool(webadmin_settings.update_available
+                                and latest_version > current_version)
     return {
-        'current_version': settings.ROUTERFLEET_VERSION / 10000,
-        'latest_version': webadmin_settings.latest_version / 10000,
-        'update_available': webadmin_settings.update_available,
+        'current_version': current_version / 10000,
+        'latest_version': latest_version / 10000,
+        'update_available': update_available,
     }

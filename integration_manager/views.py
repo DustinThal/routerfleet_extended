@@ -24,12 +24,18 @@ def view_launch_wireguard_webadmin(request):
         return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     wireguard_integration = get_object_or_404(ExternalIntegration, name='wireguard_webadmin', integration_type='wireguard_webadmin')
     api_url = f"{wireguard_integration.integration_url}/api/routerfleet_get_user_token/"
-    api_url += f"?key={wireguard_integration.token}"
-    api_url += f"&username={request.user.username}&action=login"
-    api_url += f"&default_user_level={wireguard_integration.wireguard_webadmin_default_user_level}"
+    # The external API is designed to receive the integration key in the query
+    # string. That means it can end up in proxy logs; moving it to a header or
+    # a POST body would need a corresponding change in wireguard_webadmin.
+    api_params = {
+        'key': wireguard_integration.token,
+        'username': request.user.username,
+        'action': 'login',
+        'default_user_level': wireguard_integration.wireguard_webadmin_default_user_level,
+    }
     try:
-        api_response = requests.get(api_url, timeout=10)
-    except:
+        api_response = requests.get(api_url, params=api_params, timeout=(5, 10))
+    except requests.exceptions.RequestException:
         messages.warning(request, 'Error connecting to API')
         return redirect('/wireguard_webadmin/')
 
@@ -60,14 +66,15 @@ def view_manage_wireguard_integration(request):
         'delete_confirmation_message': 'Are you sure you want to delete this integration? This action cannot be undone. Type delete in the box below to confirm.'
     }
     wireguard_integration = ExternalIntegration.objects.filter(name='wireguard_webadmin', integration_type='wireguard_webadmin').first()
-    if request.GET.get('action') == 'delete':
-        if request.GET.get('confirmation') == 'delete':
+
+    if request.method == 'POST' and request.POST.get('action') == 'delete':
+        # Deleting is a POST with CSRF and a typed confirmation, never a link.
+        if wireguard_integration and request.POST.get('confirmation') == 'delete':
             wireguard_integration.delete()
             messages.success(request, 'WireGuard WebAdmin integration deleted')
             return redirect('/wireguard_webadmin/')
-        else:
-            messages.warning(request, 'Invalid confirmation. Integration not deleted')
-            return redirect('/wireguard_webadmin/')
+        messages.warning(request, 'Invalid confirmation. Integration not deleted')
+        return redirect('/wireguard_webadmin/')
 
     form = WireGuardWebAdminForm(request.POST or None, instance=wireguard_integration, user=request.user)
 

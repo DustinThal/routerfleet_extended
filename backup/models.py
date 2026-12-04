@@ -1,4 +1,6 @@
+from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models import Q
 
 import uuid
 
@@ -17,10 +19,12 @@ class BackupProfile(models.Model):
     weekly_backup = models.BooleanField(default=False)
     monthly_backup = models.BooleanField(default=False)
 
-    daily_retention = models.IntegerField(default=7)
-    weekly_retention = models.IntegerField(default=30)
-    monthly_retention = models.IntegerField(default=365)
-    instant_retention = models.IntegerField(default=3650)
+    # A retention of zero or less would delete every backup of that kind as soon
+    # as the housekeeping task ran, so the model refuses it as well as the form.
+    daily_retention = models.IntegerField(default=7, validators=[MinValueValidator(1)])
+    weekly_retention = models.IntegerField(default=30, validators=[MinValueValidator(1)])
+    monthly_retention = models.IntegerField(default=365, validators=[MinValueValidator(1)])
+    instant_retention = models.IntegerField(default=3650, validators=[MinValueValidator(1)])
     retain_backups_on_error = models.BooleanField(default=True)
 
     parameter_sensitive = models.BooleanField(default=False)
@@ -51,6 +55,19 @@ class BackupProfile(models.Model):
     updated = models.DateTimeField(auto_now=True)
     created = models.DateTimeField(auto_now_add=True)
     uuid = models.UUIDField(unique=True, editable=False, default=uuid.uuid4)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(daily_retention__gte=1)
+                    & Q(weekly_retention__gte=1)
+                    & Q(monthly_retention__gte=1)
+                    & Q(instant_retention__gte=1)
+                ),
+                name='backup_profile_retention_gte_1',
+            ),
+        ]
 
     def __str__(self):
         return self.name

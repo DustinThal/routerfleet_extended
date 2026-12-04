@@ -33,6 +33,17 @@ class RouterBackup(models.Model):
     created = models.DateTimeField(auto_now_add=True)
     uuid = models.UUIDField(unique=True, editable=False, default=uuid.uuid4)
 
+    class Meta:
+        # The cron tasks and the backup lists ask for these columns on every run:
+        # the pending queue by state and task lock, the schedule by its due time,
+        # the retry queue by next_retry, and the lists by age.
+        indexes = [
+            models.Index(fields=['success', 'error', 'task_lock'], name='routerbackup_pending_idx'),
+            models.Index(fields=['schedule_time'], name='routerbackup_schedule_idx'),
+            models.Index(fields=['next_retry'], name='routerbackup_nextretry_idx'),
+            models.Index(fields=['created'], name='routerbackup_created_idx'),
+        ]
+
     def previous_backup(self):
         """The backup this one is compared against.
 
@@ -66,10 +77,26 @@ class RouterBackup(models.Model):
         return previous is not None and previous.backup_text_hash != self.backup_text_hash
 
     def save(self, *args, **kwargs):
-        if self.backup_text:
-            self.backup_text_hash = hashlib.sha256(self.backup_text.encode('utf-8')).hexdigest()
-        else:
-            self.backup_text_hash = ''
-        self.config_change_detected = self.config_change_check()
+        # Console output is appended many times while a backup runs. Those saves
+        # name only task_console_output (and possibly task_lock), so neither the
+        # hash nor the comparison with the previous backup can have changed.
+        # Computing them anyway costs a query per line of output.
+        update_fields = kwargs.get('update_fields')
+        changed_fields = None if update_fields is None else set(update_fields)
+        text_changed = changed_fields is None or 'backup_text' in changed_fields
+        hash_changed = (
+            text_changed
+            or changed_fields is None
+            or 'backup_text_hash' in changed_fields
+            or 'config_change_detected' in changed_fields
+        )
+
+        if text_changed:
+            if self.backup_text:
+                self.backup_text_hash = hashlib.sha256(self.backup_text.encode('utf-8')).hexdigest()
+            else:
+                self.backup_text_hash = ''
+        if hash_changed:
+            self.config_change_detected = self.config_change_check()
         super(RouterBackup, self).save(*args, **kwargs)
 

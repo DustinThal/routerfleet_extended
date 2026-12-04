@@ -41,11 +41,22 @@
                                             <b>Authentication</b>
                                             <span class="float-right">
                                     {% if router.ssh_key %}
-                                        <i class="fas fa-key"></i> SSH Key: {{ router.ssh_key }}
+                                        <i class="fas fa-key"></i> SSH Key{% if can_read_secrets %}: {{ router.ssh_key }}{% endif %}
                                     {% elif router.password %}
                                         <i class="fas fa-keyboard"></i> Password
                                     {% else %}
                                         <i class="fas fa-exclamation-triangle text-warning"></i> Missing authentication
+                                    {% endif %}
+                                </span>
+                                        </li>
+                                        <li class="list-group-item">
+                                            <b>SSH host key</b>
+                                            <span class="float-right">
+                                    {% if router.ssh_host_key %}
+                                        <span class="text-success" title="Pinned host key, a mismatching device is refused"><i class="fas fa-lock"></i> pinned</span>
+                                        <br><small class="text-muted" style="word-break: break-all;">{{ router.ssh_host_key }}</small>
+                                    {% else %}
+                                        <span class="text-warning" title="The key is captured on the first connection">Not trusted yet</span>
                                     {% endif %}
                                 </span>
                                         </li>
@@ -110,10 +121,12 @@
                                 </span>
                                         </li>
                                     {% endif %}
+                                    {% if can_read_internal_notes %}
                                     <li class="list-group-item">
                                         <b>Notes</b>
                                         <span class="float-right">{{ router.internal_notes|default_if_none:""|linebreaksbr }}</span>
                                     </li>
+                                    {% endif %}
                                 </ul>
                             </div>
                         </div>

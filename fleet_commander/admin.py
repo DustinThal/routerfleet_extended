@@ -16,9 +16,9 @@ class CommandVariantAdmin(admin.ModelAdmin):
 admin.site.register(CommandVariant, CommandVariantAdmin)
 
 class CommandScheduleAdmin(admin.ModelAdmin):
-    list_display = ('command', 'enabled', 'next_run', 'created', 'updated')
+    list_display = ('command', 'enabled', 'disabled_by_system', 'next_run', 'created', 'updated')
     search_fields = ('command__name',)
-    list_filter = ('enabled', 'next_run', 'created', 'updated')
+    list_filter = ('enabled', 'disabled_by_system', 'next_run', 'created', 'updated')
 admin.site.register(CommandSchedule, CommandScheduleAdmin)
 
 class CommandJobAdmin(admin.ModelAdmin):

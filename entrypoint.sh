@@ -66,6 +66,40 @@ if [[ "${DEBUG_MODE,,}" == "true" ]]; then
     DEBUG_VALUE="True"
 fi
 
+# The secret key is a key, not a random value that may change: every restart
+# with a new one invalidates sessions, password-reset and CSRF tokens. It is
+# persisted next to the encryption key. If the file cannot be read or created,
+# the container stops instead of running with a throwaway key.
+mkdir -p /app_secrets
+SECRET_KEY_FILE="/app_secrets/secret_key"
+if [ ! -s "$SECRET_KEY_FILE" ]; then
+    if ! python -c "import secrets; print(secrets.token_urlsafe(64))" > "$SECRET_KEY_FILE.tmp"; then
+        echo "ERROR: Could not create $SECRET_KEY_FILE. Exiting."
+        rm -f "$SECRET_KEY_FILE.tmp"
+        exit 1
+    fi
+    mv "$SECRET_KEY_FILE.tmp" "$SECRET_KEY_FILE"
+    chmod 600 "$SECRET_KEY_FILE"
+fi
+SECRET_KEY_VALUE=$(tr -d '\r\n' < "$SECRET_KEY_FILE")
+if [ -z "$SECRET_KEY_VALUE" ]; then
+    echo "ERROR: $SECRET_KEY_FILE is empty or unreadable. Exiting."
+    exit 1
+fi
+
+# A one-time token for /accounts/create_first_user/. Without it the first
+# administrator could be created by whoever reaches a fresh installation
+# first. The token is printed once, when the file is created.
+SETUP_TOKEN_FILE="/app_secrets/setup_token"
+if [ ! -s "$SETUP_TOKEN_FILE" ]; then
+    if ! cat /proc/sys/kernel/random/uuid > "$SETUP_TOKEN_FILE"; then
+        echo "ERROR: Could not create $SETUP_TOKEN_FILE. Exiting."
+        exit 1
+    fi
+    chmod 600 "$SETUP_TOKEN_FILE"
+    echo "Setup token for the first administrator (not needed afterwards): $(cat "$SETUP_TOKEN_FILE")"
+fi
+
 SERVER_HOSTNAME=$(echo $SERVER_ADDRESS | cut -d ':' -f 1)
 
 cat > $PRODUCTION_SETTINGS_FILE <<EOL
@@ -78,7 +112,8 @@ DEBUG = $DEBUG_VALUE
 # refused with 400, which reads like the application being down.
 ALLOWED_HOSTS = ['routerfleet', 'localhost', '127.0.0.1', '[::1]', '$SERVER_HOSTNAME']
 CSRF_TRUSTED_ORIGINS = ['http://routerfleet', 'https://$SERVER_ADDRESS', 'http://$SERVER_ADDRESS', 'https://localhost', 'http://localhost', 'https://127.0.0.1', 'http://127.0.0.1']
-SECRET_KEY = '$(openssl rand -base64 32)'
+SECRET_KEY = '$SECRET_KEY_VALUE'
+SETUP_TOKEN_FILE = '$SETUP_TOKEN_FILE'
 $DATABASES_CONFIG
 EOL
 

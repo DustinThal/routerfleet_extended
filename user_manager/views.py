@@ -41,13 +41,14 @@ def view_manage_user(request):
         user = user_acl.user
         form = UserAclForm(instance=user, initial={'user_level': user_acl.user_level}, user_id=user.id)
         page_title = 'Edit User ' + user.username
-        if request.GET.get('action') == 'delete':
+        if request.method == 'POST' and request.POST.get('action') == 'delete':
+            # A POST with CSRF and the typed username, not a GET link.
             username = user.username
-            if request.GET.get('confirmation') == username:
+            if request.POST.get('confirmation') == username:
                 user.delete()
                 messages.success(request, 'User deleted|The user ' + username + ' has been deleted.')
-                return redirect('/user/list/')
-
+            else:
+                messages.warning(request, 'User not deleted|The username did not match.')
             return redirect('/user/list/')
     else:
         form = UserAclForm()

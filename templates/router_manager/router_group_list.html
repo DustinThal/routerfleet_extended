@@ -18,7 +18,7 @@
                                 <thead>
                                 <th>Name</th>
                                 <th>Default</th>
-                                <th>Internal Notes</th>
+                                {% if can_read_internal_notes %}<th>Internal Notes</th>{% endif %}
                                 <th>Routers</th>
                                 <th></th>
                                 </thead>
@@ -29,7 +29,7 @@
                                         <td>{{ router_group.name }}</td>
                                         <td>{% if router_group.default_group %}<i class="fas fa-check"></i>{% endif %}
                                         </td>
-                                        <td>{{ router_group.internal_notes }}</td>
+                                        {% if can_read_internal_notes %}<td>{{ router_group.internal_notes }}</td>{% endif %}
                                         <td>{{ router_group.routers.count }}</td>
                                         <td class="min-width">
                                             <a href="/router/manage_group/?uuid={{ router_group.uuid }}"><i

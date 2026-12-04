@@ -14,7 +14,11 @@ while true; do
         localhost_line=$(echo "$line" | sed 's|routerfleet:8001|localhost:8001|g')
 
         echo "Executing: $localhost_line"
-        eval "$localhost_line"
+        # No eval: the line is a plain command with space-separated arguments.
+        # read -a splits it, and the quoted array runs it as-is, so nothing in
+        # the file can be interpreted as shell syntax.
+        read -r -a command <<< "$localhost_line"
+        "${command[@]}"
         echo ""
         if [ "$1" = "fast" ]; then
           sleep 1

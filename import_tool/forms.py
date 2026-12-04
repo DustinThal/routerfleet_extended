@@ -75,21 +75,24 @@ class CsvDataForm(forms.ModelForm):
             router_group_list = []
             backup_profile_list = []
 
-            for line_number, row in enumerate(reader, start=2):  # start=2 to account for the header
+            for line_number, raw_row in enumerate(reader, start=2):  # start=2 to account for the header
+                # A short CSV line leaves cells as None; a long one gives the
+                # surplus a None key. Normalise to strings first so no later
+                # .lower()/.isdigit() can raise AttributeError.
+                row = {field: (raw_row.get(field) or '').strip() for field in expected_fields}
+
                 if not any(row.values()):
                     continue  # Skip empty lines
 
-                missing_fields = required_fields - row.keys()
+                missing_fields = [field for field in required_fields if not row[field]]
                 if missing_fields:
-                    raise ValidationError(f"Missing required fields: {missing_fields} on line {line_number}")
+                    raise ValidationError(
+                        f"Missing required fields: {', '.join(sorted(missing_fields))} on line {line_number}"
+                    )
 
-                extra_fields = set(row.keys()) - valid_fields
-                if extra_fields:
-                    raise ValidationError(f"Unexpected fields: {extra_fields} on line {line_number}")
-
-                if not (row.get('password') or row.get('ssh_key')):
+                if not (row['password'] or row['ssh_key']):
                     raise ValidationError(f"Either 'password' or 'ssh_key' must be provided on line {line_number}")
-                if row.get('password') and row.get('ssh_key'):
+                if row['password'] and row['ssh_key']:
                     raise ValidationError(f"Both 'password' and 'ssh_key' cannot be provided together on line {line_number}")
 
                 if row['name'] in seen_names:
@@ -107,6 +110,7 @@ class CsvDataForm(forms.ModelForm):
 
                 if not row['port'].isdigit() or not (1 <= int(row['port']) <= 65535):
                     raise ValidationError(f"Invalid port '{row['port']}' on line {line_number}")
+                row['port'] = int(row['port'])
 
                 if row['ssh_key']:
                     if row['ssh_key'] not in ssh_key_list:

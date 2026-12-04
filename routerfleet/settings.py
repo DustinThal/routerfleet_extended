@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.0/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -152,3 +153,35 @@ MEDIA_ROOT = '/var/lib/routerfleet/'
 ROUTERFLEET_VERSION = 7514
 
 from routerfleet.production_settings import *
+
+# ---------------------------------------------------------------------------
+# Transport security
+# ---------------------------------------------------------------------------
+# production_settings.py decides DEBUG (the container writes it from
+# DEBUG_MODE). Everything below is on only for a real deployment: the local
+# HTTP setup sets HTTPS_REDIRECT_POLICY=never and must keep working with plain
+# cookies, otherwise nobody can log in over http://.
+HTTPS_REDIRECT_POLICY = os.environ.get('HTTPS_REDIRECT_POLICY', 'always')
+
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+
+if HTTPS_REDIRECT_POLICY != 'never':
+    # nginx terminates TLS and passes the original scheme on. Without this,
+    # Django sees an http request even behind https, which breaks CSRF origin
+    # checks and leaves request.is_secure() false.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+if not DEBUG and HTTPS_REDIRECT_POLICY != 'never':
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+else:
+    SECURE_HSTS_SECONDS = 0
+
+# The first-run administrator must present this token (or the one in the file
+# the entrypoint generates). See accounts/views.py.
+SETUP_TOKEN_FILE = os.environ.get('SETUP_TOKEN_FILE', '/app_secrets/setup_token')

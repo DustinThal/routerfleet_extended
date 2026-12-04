@@ -107,7 +107,7 @@
                                     {% endif %}
                                     {% if "lock_information" in visible_columns %}
                                         <th data-column="lock_information">Backup Lock</th>
-                                        <th data-column="lock_information">Command Lock</th>
+                                        <th data-column="command_lock">Command Lock</th>
                                     {% endif %}
                                     {% if "groups" in visible_columns %}
                                     <th data-column="groups">Groups</th>
@@ -253,7 +253,7 @@
                                         {% endif %}
                                         {% if "lock_information" in visible_columns %}
                                             <td data-column="lock_information">{{ router.routerstatus.backup_lock|default_if_none:'' }}</td>
-                                            <td data-column="lock_information">{{ router.routerstatus.command_lock|default_if_none:'' }}</td>
+                                            <td data-column="command_lock">{{ router.routerstatus.command_lock|default_if_none:'' }}</td>
                                         {% endif %}
                                         {% if "groups" in visible_columns %}
                                         <td data-column="groups">
@@ -270,7 +270,7 @@
                                         <td data-column="auth" class="min-width">
                                             {% if router.router_type != 'monitoring' %}
                                                 {% if router.ssh_key %}
-                                                    <span style="display: none">sshkey</span><i class="fas fa-key" title="SSH Key: {{ router.ssh_key }}"></i>
+                                                    <span style="display: none">sshkey</span><i class="fas fa-key" title="SSH Key{% if can_read_secrets %}: {{ router.ssh_key }}{% endif %}"></i>
                                                 {% elif router.password %}
                                                     <span style="display: none">password</span><i class="fas fa-keyboard" title="Password Authentication"></i>
                                                 {% else %}
@@ -530,6 +530,19 @@ $(document).ready(function() {
                 exportOptions: {
                     columns: function(index, data, node) {
                         return $(node).attr('data-column') !== undefined;
+                    },
+                    format: {
+                        // A cell that starts with = + - @ (or a tab/CR) is read as
+                        // a formula by a spreadsheet. Prefix it with an apostrophe
+                        // so a router name cannot become a command in the export.
+                        body: function(data, row, column, node) {
+                            var text = data === null || data === undefined ? '' : String(data);
+                            var check = $('<div>').html(text).text().replace(/^\s+/, '');
+                            if (/^[=+\-@\t\r]/.test(check)) {
+                                return "'" + text;
+                            }
+                            return data;
+                        }
                     }
                 }
             });

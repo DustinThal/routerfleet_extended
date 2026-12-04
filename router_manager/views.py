@@ -4,7 +4,9 @@ from urllib.parse import unquote
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import OuterRef, Subquery, Sum
+from django.db import transaction
+from django.db.models import OuterRef, Q, Subquery, Sum
+from django.db.models.deletion import ProtectedError
 from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
@@ -14,6 +16,7 @@ from audit_log.bulk import collect
 from backup.models import BackupProfile
 from backup_data.models import RouterBackup
 from routerfleet_tools.models import WebadminSettings
+from routerlib.backup_functions import router_has_active_command
 from routerlib.decorators import cron_endpoint
 from routerlib.router_functions import update_router_information
 from user_manager.models import UserAcl
@@ -23,9 +26,46 @@ from .models import Router, RouterGroup, RouterInformation, RouterStatus, SSHKey
 # How long the information update cron task may run; it is started once per minute
 MAX_UPDATE_INFORMATION_RUNTIME = 50
 
+# A Viewer may read, an operator may see notes, and only a higher level sees
+# credential details such as the name of the SSH key a device uses.
+LEVEL_VIEWER = 10
+LEVEL_OPERATOR = 20
+LEVEL_SECRETS = 30
+LEVEL_ADMINISTRATOR = 50
+
+# Changing one of these can make the next planned backup wrong (a different
+# profile, another device or another way to reach it), so the schedule is
+# recalculated. A save that only touches the name or the notes keeps it.
+BACKUP_RELEVANT_FIELDS = (
+    'backup_profile_id', 'enabled', 'monitoring', 'address', 'port', 'username',
+    'password', 'ssh_key_id', 'router_type',
+)
+
+
+def user_level(request):
+    """The ACL level of the signed-in user, 0 when they have no row at all.
+
+    A superuser without a UserAcl row (an installation whose first account
+    predates that table) keeps full access instead of being locked out.
+    """
+    level = (UserAcl.objects.filter(user=request.user)
+             .values_list('user_level', flat=True).first())
+    if level is None:
+        return LEVEL_ADMINISTRATOR if request.user.is_superuser else 0
+    return level
+
+
+def backup_schedule_values(router):
+    """The backup-relevant values of a router, for comparing before and after."""
+    return tuple(getattr(router, field) for field in BACKUP_RELEVANT_FIELDS)
+
 
 @login_required
 def view_router_list(request):
+    level = user_level(request)
+    if level < LEVEL_VIEWER:
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
+
     router_list = Router.objects.all().prefetch_related(
         'routerstatus', 
         'routerinformation', 
@@ -84,12 +124,15 @@ def view_router_list(request):
         'visible_columns': visible_columns,
         # Not every user has a UserAcl row, the first user created has none
         'address_link': UserAcl.objects.filter(user=request.user).values_list('address_link', flat=True).first() or 'none',
+        'can_read_secrets': level >= LEVEL_SECRETS,
     }
     return render(request, 'router_manager/router_list.html', context=context)
 
 
 @login_required()
 def view_router_availability(request):
+    if user_level(request) < LEVEL_VIEWER:
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     router = get_object_or_404(Router, uuid=request.GET.get('uuid'))
     data = {
         'router': router,
@@ -100,6 +143,9 @@ def view_router_availability(request):
 
 @login_required()
 def view_router_details(request):
+    level = user_level(request)
+    if level < LEVEL_VIEWER:
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     router = get_object_or_404(Router, uuid=request.GET.get('uuid'))
     router_status, router_status_created = RouterStatus.objects.get_or_create(router=router)
     router_backup_list = router.routerbackup_set.all().order_by('-created')
@@ -127,6 +173,10 @@ def view_router_details(request):
         'offline_time_last_week': downtime_last_week,
         'last_week_availability': last_week_availability,
         'command_task_list': router.commandtask_set.all().order_by('-created')[:25],
+        # Internal notes are for operators, the authentication detail for the
+        # level that is allowed to handle credentials.
+        'can_read_internal_notes': level >= LEVEL_OPERATOR,
+        'can_read_secrets': level >= LEVEL_SECRETS,
     }
 
 
@@ -141,16 +191,49 @@ def view_manage_router(request):
 
     if request.GET.get('uuid'):
         router = get_object_or_404(Router, uuid=request.GET.get('uuid'))
-        if request.GET.get('action') == 'delete':
-            if request.GET.get('confirmation') == 'delete':
-                router.delete()
-                messages.success(request, 'Router deleted successfully')
-                webadmin_settings.router_config_last_updated = timezone.now()
-                webadmin_settings.save()
-                return redirect('router_list')
-            else:
+        if request.GET.get('action') == 'delete' or (
+                request.method == 'POST' and request.POST.get('action') == 'delete'):
+            confirmation = (request.POST.get('confirmation') if request.method == 'POST'
+                            else request.GET.get('confirmation'))
+            if confirmation != 'delete':
                 messages.warning(request, 'Router not deleted|Invalid confirmation')
                 return redirect('router_list')
+
+            # Removing a router removes its whole backup history with it. Ask a
+            # second time, stating how much would go, instead of taking that
+            # decision inside the ordinary delete prompt. The second step is a
+            # POST, so a prefetched link cannot remove the history.
+            backup_count = RouterBackup.objects.filter(router=router).count()
+            delete_backups = (request.POST.get('delete_backups') if request.method == 'POST'
+                              else request.GET.get('delete_backups'))
+            if backup_count and delete_backups != 'delete':
+                return render(request, 'router_manager/router_delete_confirm.html', {
+                    'page_title': 'Delete Router',
+                    'router': router,
+                    'backup_count': backup_count,
+                })
+            if request.method != 'POST':
+                return render(request, 'router_manager/router_delete_confirm.html', {
+                    'page_title': 'Delete Router',
+                    'router': router,
+                    'backup_count': backup_count,
+                })
+
+            try:
+                with transaction.atomic():
+                    if backup_count:
+                        # Deleted explicitly so the delete works whether the
+                        # backup relation cascades or protects the router.
+                        RouterBackup.objects.filter(router=router).delete()
+                    router.delete()
+            except ProtectedError:
+                messages.error(request, 'Router not deleted|It is still referenced by another object')
+                return redirect('router_list')
+
+            messages.success(request, 'Router deleted successfully')
+            webadmin_settings.router_config_last_updated = timezone.now()
+            webadmin_settings.save()
+            return redirect('router_list')
         elif request.GET.get('action') == 'refresh_information':
             router_information, created = RouterInformation.objects.get_or_create(router=router)
             router_information.next_retry = None
@@ -172,12 +255,27 @@ def view_manage_router(request):
     else:
         router = None
 
+    # Taken before the form has a chance to change the instance: a save that
+    # only renames a router or edits its notes must keep the planned backups.
+    schedule_values_before = backup_schedule_values(router) if router is not None else None
+
     form = RouterForm(request.POST or None, instance=router)
     if form.is_valid():
+        if (router is not None
+                and ((router.address or '').lower() != form.instance.address
+                     or router.port != form.instance.port)):
+            # The pin belongs to the endpoint; a new address or port has to
+            # present and be trusted with its own key.
+            form.instance.ssh_host_key = None
         form.save()
         messages.success(request, 'Router saved successfully|It may take a few minutes until monitoring starts for this router.')
-        router_status, router_status_created = RouterStatus.objects.get_or_create(router=form.instance)
-        BackupSchedule.objects.filter(router=form.instance).delete()
+        RouterStatus.objects.get_or_create(router=form.instance)
+        if (router is not None
+                and backup_schedule_values(form.instance) != schedule_values_before):
+            # The next run was calculated from a profile or a connection that is
+            # no longer there. The schedule cron fills in the new one.
+            BackupSchedule.objects.filter(router=form.instance).delete()
+        BackupSchedule.objects.get_or_create(router=form.instance)
         if form.instance.router_type == 'monitoring':
             RouterInformation.objects.filter(router=form.instance).delete()
         webadmin_settings.router_config_last_updated = timezone.now()
@@ -194,9 +292,14 @@ def view_manage_router(request):
 
 @login_required()
 def view_router_group_list(request):
+    level = user_level(request)
+    if level < LEVEL_VIEWER:
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     context = {
         'router_group_list': RouterGroup.objects.all().order_by('name'),
         'page_title': 'Router Group List',
+        # The list carries internal notes, which are for operators only
+        'can_read_internal_notes': level >= LEVEL_OPERATOR,
     }
     return render(request, 'router_manager/router_group_list.html', context=context)
 
@@ -234,6 +337,9 @@ def view_manage_router_group(request):
 
 @login_required()
 def view_ssh_key_list(request):
+    # Key material is credential-adjacent; a Viewer has no reason to see it.
+    if user_level(request) < LEVEL_OPERATOR:
+        return render(request, 'access_denied.html', {'page_title': 'Access Denied'})
     context = {
         'sshkey_list': SSHKey.objects.all().order_by('name'),
         'page_title': 'SSH Key List',
@@ -273,10 +379,17 @@ def view_manage_sshkey(request):
 
 
 def create_instant_backup(router):
+    # A router that predates the status table has no row; the backups would fail
+    # later on the missing relation.
+    router_status, _ = RouterStatus.objects.get_or_create(router=router)
+
     if RouterBackup.objects.filter(router=router, success=False, error=False).exists():
         return 'Active router backup task already exists'
 
-    if router.routerstatus.backup_lock:
+    if router_has_active_command(router):
+        return 'A command is currently running on this router'
+
+    if router_status.backup_lock:
         return 'Router backup is currently locked'
 
     if not router.backup_profile:
@@ -288,8 +401,8 @@ def create_instant_backup(router):
         schedule_type='instant'
     )
 
-    router.routerstatus.backup_lock = router_backup.schedule_time
-    router.routerstatus.save()
+    router_status.backup_lock = router_backup.schedule_time
+    router_status.save(update_fields=['backup_lock'])
 
     return None
 
@@ -549,7 +662,12 @@ def view_cron_update_router_information(request):
     # requested routers is not spread over one minute per router
     deadline = time.time() + MAX_UPDATE_INFORMATION_RUNTIME
 
-    router_list = Router.objects.filter(enabled=True).exclude(router_type='monitoring').exclude(routerstatus__status_online=False)
+    # Skip devices that monitoring has seen offline. A router that was never
+    # probed is offline by default now, but it still has to be read out: only a
+    # status that was actually changed to offline (last_status_change set) means
+    # "do not try".
+    router_list = Router.objects.filter(enabled=True).exclude(router_type='monitoring').filter(
+        Q(routerstatus__status_online=True) | Q(routerstatus__last_status_change__isnull=True))
 
     while time.time() < deadline:
         router = _router_due_for_information_update(router_list, refresh_interval)

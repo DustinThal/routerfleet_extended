@@ -85,9 +85,11 @@
                                     <span class="float-right">
                                     {% if backup.next_retry %}
                                         {% if backup.next_retry > now %}
-                                            <a href="/backup/backup_details/?uuid={{ backup.uuid }}&action=anticipate&show_console={{ show_console|yesno:"true,false" }}">
-                                            (anticipate)
-                                            </a>
+                                            <form method="post" action="/backup/backup_details/?uuid={{ backup.uuid }}&show_console={{ show_console|yesno:"true,false" }}" class="d-inline">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="action" value="anticipate">
+                                                <button type="submit" class="btn btn-link p-0 align-baseline">(anticipate)</button>
+                                            </form>
                                             <span class="text-success" style="text-decoration: underline" title="This backup is scheduled to execute after {{ backup.next_retry }}">
                                                  {{ backup.next_retry }} <i class="far fa-clock"></i>
                                             </span>
@@ -197,9 +199,14 @@
                                 <b>Delete backup</b>
                                 <span class="float-right">
 
-                                <a href='javascript:void(0)' class='text-danger' data-command='delete' onclick='openCommandDialog(this)'>
-                                    <i class="far fa-trash-alt"></i>
-                                </a>
+                                <form id="delete-backup-form" method="post" action="/backup/delete/" class="d-inline">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="uuid" value="{{ backup.uuid }}">
+                                    <input type="hidden" name="confirmation" id="delete-backup-confirmation" value="">
+                                    <a href='javascript:void(0)' class='text-danger' data-command='delete' onclick='openCommandDialog(this)'>
+                                        <i class="far fa-trash-alt"></i>
+                                    </a>
+                                </form>
 
                                 </span>
                             </li>
@@ -295,11 +302,10 @@
 
     <script>
         function openCommandDialog(element) {
-            var command = element.getAttribute('data-command');
             var confirmation = prompt("Please type 'delete{{ backup.id }}' to proceed.");
             if (confirmation) {
-                var url = "/backup/delete/?uuid={{ backup.uuid }}&action=delete&confirmation=" + encodeURIComponent(confirmation);
-                window.location.href = url;
+                document.getElementById('delete-backup-confirmation').value = confirmation;
+                document.getElementById('delete-backup-form').submit();
             }
         }
     </script>

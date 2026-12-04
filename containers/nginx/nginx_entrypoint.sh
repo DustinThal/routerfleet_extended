@@ -9,12 +9,20 @@ else
     echo "Skipping self signed certificate creation, files already exist."
 fi
 
+# The HTTP->HTTPS redirect must not echo the Host header back (a forged Host
+# would send the visitor to another TLS host). Use the configured address; if
+# it is missing, localhost keeps a development stack usable instead of
+# producing a broken Location.
+REDIRECT_HOST="${SERVER_ADDRESS:-localhost}"
+
 if [ "$HTTPS_REDIRECT_POLICY" = "never" ]; then
     echo "Copying /etc/nginx/virtualhost_noredirect.conf to /etc/nginx/conf.d/default.conf..."
-    cp /etc/nginx/virtualhost_noredirect.conf.disabled /etc/nginx/conf.d/default.conf
+    sed "s|__SERVER_ADDRESS__|$REDIRECT_HOST|g" \
+        /etc/nginx/virtualhost_noredirect.conf.disabled > /etc/nginx/conf.d/default.conf
 else
     echo "Copying /etc/nginx/virtualhost.conf to /etc/nginx/conf.d/default.conf..."
-    cp /etc/nginx/virtualhost.conf.disabled /etc/nginx/conf.d/default.conf
+    sed "s|__SERVER_ADDRESS__|$REDIRECT_HOST|g" \
+        /etc/nginx/virtualhost.conf.disabled > /etc/nginx/conf.d/default.conf
 fi
 
 

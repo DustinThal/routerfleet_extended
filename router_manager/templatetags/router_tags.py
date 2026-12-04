@@ -106,10 +106,14 @@ def update_state_counts():
     information_of_router = {
         information.router_id: information
         for information in RouterInformation.objects.exclude(router__router_type='monitoring')
+        .filter(router__enabled=True)
     }
     counts = {'up_to_date': 0, 'update_waiting': 0, 'no_information': 0}
 
-    router_ids = Router.objects.exclude(router_type='monitoring').values_list('id', flat=True)
+    # A disabled router is not refreshed, so counting it as "without information"
+    # would make the overview look worse than the fleet is.
+    router_ids = Router.objects.filter(enabled=True).exclude(
+        router_type='monitoring').values_list('id', flat=True)
     for router_id in router_ids:
         state = os_version_state(information_of_router.get(router_id))
         if state['css_class'] == 'text-success':

@@ -6,24 +6,36 @@
     <div class="register-logo">
       <a href="/"><b>routerfleet</b></a>
     </div>
-  
+
     <div class="card">
       <div class="card-body register-card-body">
         <p class="login-box-msg">Create new administrator</p>
-  
+
+        {% if setup_token_unavailable %}
+          <div class="alert alert-danger">
+            The first administrator cannot be created from this address. Set
+            <code>SETUP_TOKEN</code> or mount <code>/app_secrets/setup_token</code>
+            and try again.
+          </div>
+        {% endif %}
+
         <form action="/accounts/create_first_user/" method="post">
             {% csrf_token %}
             <div class="input-group mb-3">
-              <input type="text" class="form-control" placeholder="username" name="username"> 
+              <label class="sr-only" for="first-user-username">Username</label>
+              <input type="text" class="form-control" placeholder="username" id="first-user-username"
+                     name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
               <div class="input-group-append">
                 <div class="input-group-text">
                   <span class="fas fa-user"></span>
                 </div>
               </div>
             </div>
-            
+
             <div class="input-group mb-3">
-              <input type="password" class="form-control" placeholder="Password" name="password"> 
+              <label class="sr-only" for="first-user-password">Password</label>
+              <input type="password" class="form-control" placeholder="Password" id="first-user-password"
+                     name="password" autocomplete="new-password" required>
               <div class="input-group-append">
                 <div class="input-group-text">
                   <span class="fas fa-lock"></span>
@@ -31,15 +43,33 @@
               </div>
             </div>
             <div class="input-group mb-3">
-              <input type="password" class="form-control" placeholder="Retype password" name="password2"> 
+              <label class="sr-only" for="first-user-password2">Retype password</label>
+              <input type="password" class="form-control" placeholder="Retype password" id="first-user-password2"
+                     name="password2" autocomplete="new-password" required>
               <div class="input-group-append">
                 <div class="input-group-text">
                   <span class="fas fa-lock"></span>
                 </div>
               </div>
             </div>
-            
-            
+
+            {% if setup_token_required %}
+            <div class="input-group mb-3">
+              <label class="sr-only" for="first-user-setup-token">Setup token</label>
+              <input type="password" class="form-control" placeholder="Setup token" id="first-user-setup-token"
+                     name="setup_token" autocomplete="off" required>
+              <div class="input-group-append">
+                <div class="input-group-text">
+                  <span class="fas fa-key"></span>
+                </div>
+              </div>
+            </div>
+            <p class="small text-muted">
+              The token is printed in the container log the first time the
+              application starts, and is stored in <code>/app_secrets/setup_token</code>.
+            </p>
+            {% endif %}
+
             <div class="row">
               <div class="col-8">
               </div>
@@ -48,9 +78,9 @@
               </div>
             </div>
           </form>
-          
-  
-        
+
+
+
       </div>
       <!-- /.form-box -->
     </div><!-- /.card -->
@@ -64,8 +94,4 @@
   });
 </script>
 
-
-
-
   {% endblock %}
-``` 

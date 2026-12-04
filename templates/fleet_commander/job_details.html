@@ -140,6 +140,8 @@
                                             <span class="badge badge-danger">{{ task.get_status_display }}</span>
                                         {% elif task.status == 'aborted' %}
                                             <span class="badge badge-secondary">{{ task.get_status_display }}</span>
+                                        {% elif task.status == 'running' %}
+                                            <span class="badge badge-info">{{ task.get_status_display }}</span>
                                         {% elif task.router.routerstatus.command_lock or task.router.routerstatus.backup_lock %}
                                             <span class="badge badge-warning" title="Router is currently locked ||| Backup lock: {{ task.router.routerstatus.backup_lock|default_if_none:'------' }} ||| Command Lock: {{ task.router.routerstatus.command_lock|default_if_none:'------' }}">Execution locked</span>
                                         {% else %}
@@ -148,7 +150,7 @@
                                         {% if task.verified %}
                                             <i class="fas fa-check-double text-success ml-1"
                                                title="Result verified on the router"></i>
-                                        {% elif task.verify_deadline and task.status == 'pending' %}
+                                        {% elif task.verify_deadline and task.status == 'pending' or task.verify_deadline and task.status == 'running' %}
                                             <i class="fas fa-search text-info ml-1"
                                                title="Verifying the result on the router"></i>
                                         {% endif %}
@@ -160,7 +162,7 @@
                                         <a href="/fleet_commander/task/details/?uuid={{ task.uuid }}">
                                             <i class="fas fa-search"></i>
                                         </a>
-                                        {% if task.status == 'pending' %}
+                                        {% if task.status == 'pending' or task.status == 'running' %}
                                             <a href="javascript:void(0)" class="ml-1"
                                                onclick="abortTask('{{ task.uuid }}')"
                                                title="Stop this task. A command that is already running on the router is not interrupted, the task stops before its next command.">

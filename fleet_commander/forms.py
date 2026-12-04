@@ -1,6 +1,7 @@
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Submit, Div, Field, HTML, Row, Column
 from django import forms
+from django.utils import timezone
 
 from router_manager.models import Router
 from router_manager.models import SUPPORTED_ROUTER_TYPES
@@ -315,6 +316,31 @@ class CommandScheduleForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        start_at = cleaned_data.get('start_at')
+        end_at = cleaned_data.get('end_at')
+        repeat_interval = cleaned_data.get('repeat_interval') or 0
+
+        if start_at and end_at and end_at <= start_at:
+            self.add_error('end_at', 'The end has to be after the start of the schedule.')
+
+        if start_at and repeat_interval <= 0:
+            # A single run happens once. Saving the same start time after it has
+            # been performed or missed would look like a schedule that is still
+            # waiting, while it can never run again - ask for a new time instead.
+            already_consumed = (
+                (self.instance.last_run and self.instance.last_run >= start_at)
+                or (self.instance.last_missed and self.instance.last_missed >= start_at)
+            )
+            if already_consumed:
+                self.add_error(
+                    'start_at',
+                    'This one-time run has already been performed or was missed. '
+                    'Choose a new start time to run it again.')
+            elif not self.instance.pk and start_at <= timezone.now():
+                self.add_error(
+                    'start_at',
+                    'A one-time schedule cannot start in the past. Choose a time in the future.')
+
         routers = set(cleaned_data.get('router') or [])
         router_group = cleaned_data.get('router_group') or []
         if not routers and not router_group:
@@ -339,6 +365,12 @@ class CommandScheduleForm(forms.ModelForm):
         if self.command:
             instance.command = self.command
         if commit:
+            # Saving this form is a person's decision: the schedule is on or off
+            # because they said so, not because the scheduler had to switch it
+            # off while a device was unavailable. Clearing the marker keeps it
+            # from being switched back on behind their back.
+            instance.disabled_by_system = False
+            instance.disabled_reason = ''
             instance.save()
             self.save_m2m()
         return instance

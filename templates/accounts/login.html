@@ -6,31 +6,33 @@
     <div class="register-logo">
       <a href="/"><b>routerfleet</b></a>
     </div>
-  
+
     <div class="card">
       <div class="card-body register-card-body">
         <form action="/accounts/login/" method="post">
             {% csrf_token %}
             <div class="input-group mb-3">
-              <input type="text" class="form-control" placeholder="username" name="username"> 
+              <label class="sr-only" for="login-username">Username</label>
+              <input type="text" class="form-control" placeholder="username" id="login-username"
+                     name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
               <div class="input-group-append">
                 <div class="input-group-text">
                   <span class="fas fa-user"></span>
                 </div>
               </div>
             </div>
-            
+
             <div class="input-group mb-3">
-              <input type="password" class="form-control" placeholder="Password" name="password"> 
+              <label class="sr-only" for="login-password">Password</label>
+              <input type="password" class="form-control" placeholder="Password" id="login-password"
+                     name="password" autocomplete="current-password" required>
               <div class="input-group-append">
                 <div class="input-group-text">
                   <span class="fas fa-lock"></span>
                 </div>
               </div>
             </div>
-            
-            
-            
+
             <div class="row">
               <div class="col-8">
               </div>
@@ -39,9 +41,9 @@
               </div>
             </div>
           </form>
-          
-  
-        
+
+
+
       </div>
       <!-- /.form-box -->
     </div><!-- /.card -->
@@ -55,8 +57,4 @@
   });
 </script>
 
-
-
-
   {% endblock %}
-``` 

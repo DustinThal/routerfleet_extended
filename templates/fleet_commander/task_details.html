@@ -45,6 +45,8 @@
                                     <span class="badge badge-danger">{{ task.get_status_display }}</span>
                                 {% elif task.status == 'aborted' %}
                                     <span class="badge badge-secondary">{{ task.get_status_display }}</span>
+                                {% elif task.status == 'running' %}
+                                    <span class="badge badge-info">{{ task.get_status_display }}</span>
                                 {% else %}
                                     <span class="badge badge-warning">{{ task.get_status_display }}</span>
                                 {% endif %}
@@ -177,7 +179,7 @@
     <div class="row">
         <div class="col-lg-12">
             <a href="/fleet_commander/job/details/?uuid={{ task.job.uuid }}" class="btn btn-secondary">Back</a>
-            {% if task.status == 'pending' %}
+            {% if task.status == 'pending' or task.status == 'running' %}
                 <a href="javascript:void(0)" class="btn btn-outline-danger"
                    onclick="abortTask('{{ task.uuid }}')"
                    title="Stops this task. A command that is already running on the router is not interrupted, the task stops before its next command.">
