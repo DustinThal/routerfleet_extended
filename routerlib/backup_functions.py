@@ -1,4 +1,7 @@
 import datetime
+import re
+
+from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 from backup_data.models import RouterBackup
 import os
@@ -31,6 +34,46 @@ def router_has_active_command(router) -> bool:
     """
     router_status = _router_status(router)
     return bool(router_status.command_lock)
+
+
+def routeros_major_version(router, ssh_client=None, router_backup=None):
+    """Return the major RouterOS version, or None when it cannot be read.
+
+    The version stored by the router information task is preferred. A device
+    that has never been refreshed is asked over the SSH session that is
+    already open for the backup.
+    """
+    version = ''
+    try:
+        version = router.routerinformation.os_version or ''
+    except ObjectDoesNotExist:
+        version = ''
+
+    if not version and ssh_client is not None:
+        exit_code, stdout, _ = run_ssh_command(
+            ssh_client,
+            ':put [/system resource get version]',
+            router_backup,
+        )
+        if exit_code == 0:
+            version = stdout.strip()
+
+    match = re.match(r'\s*(\d+)', version or '')
+    return int(match.group(1)) if match else None
+
+
+def routeros_sensitive_parameter(router, ssh_client=None, router_backup=None):
+    """The export flag for the RouterOS version.
+
+    ``show-sensitive`` exists on RouterOS 7 and ``hide-sensitive`` on
+    RouterOS 6; sending the wrong one makes the whole export fail. When the
+    version is unknown, RouterOS 7 is assumed; the SSH query in
+    ``routeros_major_version`` usually answers it first.
+    """
+    major = routeros_major_version(router, ssh_client, router_backup)
+    if major is not None and major < 7:
+        return 'hide-sensitive'
+    return 'show-sensitive'
 
 
 def append_task_console_output(router_backup: RouterBackup, text: str, *, new_line: bool = True,) -> None:
@@ -191,13 +234,14 @@ def execute_backup(router_backup: RouterBackup):
     additional_parameters = ""
     try:
         if router_backup.router.router_type == 'routeros' or router_backup.router.router_type == 'routeros-branded':
+            ssh_client = connect_to_router_ssh(router)
             if router.backup_profile:
                 if router.backup_profile.parameter_sensitive:
-                    additional_parameters += ' show-sensitive'
+                    additional_parameters += ' ' + routeros_sensitive_parameter(
+                        router, ssh_client, router_backup)
                 if router.backup_profile.parameter_terse:
                     additional_parameters += ' terse'
 
-            ssh_client = connect_to_router_ssh(router)
             command = f'/system backup save name={backup_name}.{file_extension["binary"]}'
             run_ssh_command(ssh_client, command, router_backup)
             command = f'/export file={backup_name}.{file_extension["text"]} {additional_parameters}'
