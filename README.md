@@ -182,6 +182,20 @@ The local username/password form stays as the **break-glass path** and is on by 
 
 The client secret is encrypted at rest with the same Fernet key as the router passwords, is never rendered in the admin or the change log (which records `(set)` / `(empty)`), and is not part of a backup of the repository — a database backup *and* the `app_secrets` volume are both required to restore it.
 
+### Notifications: Email (SMTP) and self-hosted ntfy
+
+The message center has an **Email (SMTP)** channel next to CallMeBot, Telegram and ntfy. A channel carries the SMTP host, port, STARTTLS/SSL setting, sender address, optional username and password, and the recipient. The server certificate is verified by default; **Verify TLS certificate** can be turned off for a self-signed relay. The **Send test message** button and the cron delivery use the same code path.
+
+The **ntfy** channel now accepts a self-hosted base URL (`https://ntfy.example.com`) and an access token, sent as `Authorization: Bearer`. Leaving the server empty keeps the previous behaviour and posts to `https://ntfy.sh`.
+
+### Router list sorting
+
+IPv4 addresses and timestamps in the router list (and the other DataTables pages) are sorted by value instead of by text: `192.168.1.2` now comes before `192.168.1.100`, and `2026-12-04 23:59:59` before `2026-12-05 00:00:00`. Cells that contain links are read by their text; host names and IPv6 addresses keep the normal text order.
+
+### RouterOS 6 backups
+
+The sensitive export flag follows the device: `show-sensitive` is used on RouterOS 7, `hide-sensitive` on RouterOS 6. The version comes from the router information record, or is asked over the SSH session that is already open. A RouterOS 6 backup with **sensitive** enabled no longer fails with `expected command name`.
+
 ### Import tool
 
 A router group used in the CSV that did not exist aborted the whole import with `Router Group 'x' does not exist`. The import form now collects *every* missing group and asks about all of them at once: without the new **Create missing Router Groups automatically** checkbox the error lists each unknown group, with the box ticked the groups are created while the CSV is saved. They are created with `get_or_create`, so re-importing a CSV cannot create duplicates.

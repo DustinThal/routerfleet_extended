@@ -8,6 +8,12 @@ numbered releases yet, so the entries are grouped by date.
 
 ### Added
 
+- **Email (SMTP) notification channel** with host, port, STARTTLS/SSL, sender,
+  optional username/password and recipient. The server certificate is
+  verified; a self-signed relay can opt out. The test button and the cron
+  delivery share the sending code.
+- **Self-hosted ntfy**: the ntfy channel accepts a base URL and an access token
+  (sent as a Bearer header); an empty server keeps `https://ntfy.sh`.
 - **Helm chart** in `charts/routerfleet/`. It deploys the application with an
   nginx sidecar, PostgreSQL (or an external database), the scheduler, the
   monitoring container and an optional backup CronJob. `values-home.yaml`
@@ -15,6 +21,20 @@ numbered releases yet, so the entries are grouped by date.
   company cluster. Migrations and `collectstatic` run in an init container;
   the application's five secrets are generated once and kept across upgrades,
   or supplied through an existing Secret.
+
+### Changed
+
+- **Router list sorting** treats IPv4 addresses and `YYYY-MM-DD HH:MM:SS`
+  timestamps as values, so `.2` sorts before `.100` and dates sort
+  chronologically. The DataTables pages that show links keep working because
+  the cell text is used.
+
+### Fixed
+
+- **RouterOS 6 backups** use `hide-sensitive` instead of `show-sensitive` when
+  the backup profile enables sensitive data. RouterOS 7 keeps
+  `show-sensitive`. The version is read from the router information record or
+  asked over the existing SSH session.
 
 ## 2026-12-05
 
