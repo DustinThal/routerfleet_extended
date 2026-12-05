@@ -4,6 +4,18 @@ All notable changes to this fork are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This fork has no
 numbered releases yet, so the entries are grouped by date.
 
+## Unreleased
+
+### Added
+
+- **Helm chart** in `charts/routerfleet/`. It deploys the application with an
+  nginx sidecar, PostgreSQL (or an external database), the scheduler, the
+  monitoring container and an optional backup CronJob. `values-home.yaml`
+  covers a single-node k3s; `values-company.yaml` is the starting point for a
+  company cluster. Migrations and `collectstatic` run in an init container;
+  the application's five secrets are generated once and kept across upgrades,
+  or supplied through an existing Secret.
+
 ## 2026-12-05
 
 ### Added

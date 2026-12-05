@@ -1,0 +1,54 @@
+# Values for a company cluster.
+#
+# Everything below that is marked with CHANGE ME is a placeholder. Ask the
+# platform team for the ingress class, storage class, registry, certificate
+# setup and whether a managed database is available.
+
+serverAddress: routerfleet.example.com
+timezone: Europe/Berlin
+
+ingress:
+  enabled: true
+  className: nginx                       # CHANGE ME
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod   # CHANGE ME
+  hosts:
+    - host: routerfleet.example.com      # CHANGE ME
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: routerfleet-tls
+      hosts:
+        - routerfleet.example.com        # CHANGE ME
+
+persistence:
+  storageClass: ""                       # CHANGE ME (company storage class)
+
+# Either keep the in-cluster PostgreSQL (above) or set postgresql.enabled to
+# false and point the application at the company database.
+postgresql:
+  enabled: false
+
+externalDatabase:
+  host: postgres.example.internal        # CHANGE ME
+  port: 5432
+  database: routerfleet
+  username: routerfleet
+  existingSecret: routerfleet-db         # Secret with key "password"
+
+appSecrets:
+  # Secret with the keys secret_key, encryption_key, setup_token, cron_secret
+  # and monitoring_key. Create it from the platform's secret store.
+  existingSecret: routerfleet-app-secrets
+
+# If the company cluster forbids NET_RAW, run the monitoring container outside
+# the cluster instead of disabling it here.
+monitoring:
+  enabled: true
+  hostNetwork: false
+
+backup:
+  # Most platforms back up the managed database themselves. Set this to true
+  # if you also want the app_secrets archive on a PVC.
+  enabled: false

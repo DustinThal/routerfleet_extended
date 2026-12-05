@@ -1,0 +1,40 @@
+# Values for a single-node k3s at home.
+# Copy this file and change the host name to the name the installation is
+# reached at.
+
+serverAddress: routerfleet.home.arpa
+timezone: Europe/Berlin
+
+# The first test runs over plain HTTP because k3s has no trusted certificate
+# for this name yet. Set this to "always" together with a TLS entry below once
+# a certificate is in place.
+httpsRedirectPolicy: never
+
+ingress:
+  enabled: true
+  # k3s ships Traefik. If you disabled it, set this to "".
+  className: traefik
+  hosts:
+    - host: routerfleet.home.arpa
+      paths:
+        - path: /
+          pathType: Prefix
+  # Add a TLS secret here if you have a trusted certificate. Until then the
+  # installation answers over plain HTTP at the ingress; keep
+  # httpsRedirectPolicy at "never" during that test, or use a self-signed
+  # secret and accept the browser warning. Do not enable HSTS.
+  tls: []
+
+persistence:
+  storageClass: local-path
+
+postgresql:
+  enabled: true
+  primary:
+    persistence:
+      storageClass: local-path
+
+backup:
+  enabled: true
+  persistence:
+    storageClass: local-path

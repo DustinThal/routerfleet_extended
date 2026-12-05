@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Service
+metadata:
+  # Kept at "routerfleet" on purpose: the scheduler and monitoring images call
+  # http://routerfleet:8001. Change .Values.internalServiceName only together
+  # with a rebuild of those images.
+  name: {{ .Values.internalServiceName }}
+  labels:
+    {{- include "routerfleet.labels" . | nindent 4 }}
+    app.kubernetes.io/component: app
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "routerfleet.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: app
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+    - name: app
+      port: {{ .Values.service.appPort }}
+      targetPort: app
+      protocol: TCP

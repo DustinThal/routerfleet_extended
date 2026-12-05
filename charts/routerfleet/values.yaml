@@ -1,0 +1,191 @@
+# Default values for the RouterFleet chart.
+#
+# These defaults are deliberately portable: no storage class, no ingress class
+# and no cloud-specific settings. For a k3s installation at home start with
+# values-home.yaml; for a company cluster copy values-company.yaml and fill in
+# what the platform provides.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The address a browser uses. The application derives ALLOWED_HOSTS and
+# CSRF_TRUSTED_ORIGINS from it, so it has to match the ingress host.
+serverAddress: routerfleet.example.com
+timezone: UTC
+debug: false
+
+# nginx runs in front of Django and serves the static files; TLS is terminated
+# by the ingress. Keep these defaults unless you expose the Service directly.
+httpsRedirectPolicy: always
+hstsEnabled: false
+
+image:
+  repository: ghcr.io/dustinthal/routerfleet
+  tag: latest
+  pullPolicy: IfNotPresent
+
+cronImage:
+  repository: ghcr.io/dustinthal/routerfleet-cron
+  tag: latest
+  pullPolicy: IfNotPresent
+
+monitoringImage:
+  repository: ghcr.io/dustinthal/routerfleet-monitoring
+  tag: latest
+  pullPolicy: IfNotPresent
+
+nginxImage:
+  # The fork's nginx image is used with a custom command, so its entrypoint
+  # (certificate generation) does not run; TLS is terminated at the ingress.
+  repository: ghcr.io/dustinthal/routerfleet-nginx
+  tag: latest
+  pullPolicy: IfNotPresent
+
+postgresImage:
+  repository: postgres
+  tag: "16.11"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The scheduler and monitoring images call http://routerfleet:8001. This
+# Service name is therefore fixed unless those images are rebuilt as well.
+internalServiceName: routerfleet
+
+serviceAccount:
+  create: true
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+app:
+  # RouterFleet keeps state in the database and in the media volume; run one
+  # replica unless you have moved the session store and media to shared
+  # storage. Migrations run in an init container, so a second replica would
+  # race with the first one.
+  replicas: 1
+  gunicornWorkers: 5
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+nginx:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+service:
+  type: ClusterIP
+  port: 80
+  appPort: 8001
+
+ingress:
+  enabled: true
+  # Empty means the cluster's default IngressClass. k3s ships Traefik
+  # ("traefik"); a company cluster often uses "nginx".
+  className: ""
+  annotations: {}
+  hosts:
+    - host: routerfleet.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+persistence:
+  # Storage class for the media volume. Empty means the cluster default.
+  storageClass: ""
+  media:
+    # enabled=false uses an emptyDir; uploaded media is then lost when the pod
+    # is recreated.
+    enabled: true
+    size: 5Gi
+    accessModes:
+      - ReadWriteOnce
+
+postgresql:
+  enabled: true
+  auth:
+    database: routerfleet
+    username: routerfleet
+    # Bring your own Secret with the key "password". If that is empty, the
+    # chart generates a password and keeps it across upgrades.
+    existingSecret: ""
+    password: ""
+  primary:
+    persistence:
+      # enabled=false uses an emptyDir; the database is then lost when the pod
+      # is recreated.
+      enabled: true
+      storageClass: ""
+      size: 8Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+externalDatabase:
+  host: ""
+  port: 5432
+  database: routerfleet
+  username: routerfleet
+  # Prefer an existing Secret with the key "password". A plain password is
+  # accepted for a quick test but ends up in the release values.
+  existingSecret: ""
+  password: ""
+
+appSecrets:
+  # Bring your own Secret with the keys secret_key, encryption_key,
+  # setup_token, cron_secret and monitoring_key. If empty, the chart creates
+  # one and keeps it across upgrades.
+  #
+  # Required for GitOps: Argo CD, Flux and `helm template` render without a
+  # live lookup, so the generated path would create a new encryption key on
+  # every sync and the stored router passwords could no longer be read.
+  existingSecret: ""
+
+scheduler:
+  enabled: true
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+monitoring:
+  enabled: true
+  # fping needs the NET_RAW capability. Some company clusters forbid it; run
+  # the monitoring container outside the cluster in that case.
+  hostNetwork: false
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+backup:
+  enabled: false
+  schedule: "15 3 * * *"
+  retentionDays: 30
+  persistence:
+    storageClass: ""
+    size: 10Gi

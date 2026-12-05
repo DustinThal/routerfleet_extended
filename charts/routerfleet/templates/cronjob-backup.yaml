@@ -1,0 +1,82 @@
+{{- if .Values.backup.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "routerfleet.fullname" . }}-backup
+  labels:
+    {{- include "routerfleet.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "routerfleet.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: {{ include "routerfleet.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: "{{ .Values.postgresImage.repository }}:{{ .Values.postgresImage.tag }}"
+              imagePullPolicy: {{ .Values.postgresImage.pullPolicy }}
+              command:
+                - sh
+                - -c
+              args:
+                - |
+                  set -eu
+                  stamp=$(date +%Y%m%d-%H%M%S)
+                  pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" > "/backup/routerfleet-db-$stamp.sql.tmp"
+                  mv "/backup/routerfleet-db-$stamp.sql.tmp" "/backup/routerfleet-db-$stamp.sql"
+                  tar czf "/backup/routerfleet-secrets-$stamp.tar.gz" -C /app_secrets .
+                  find /backup -type f -mtime +"$RETENTION_DAYS" -delete
+                  echo "backup complete: routerfleet-db-$stamp.sql and routerfleet-secrets-$stamp.tar.gz"
+              env:
+                - name: DB_HOST
+                  value: {{ include "routerfleet.dbHost" . | quote }}
+                - name: DB_PORT
+                  value: {{ include "routerfleet.dbPort" . | quote }}
+                - name: DB_NAME
+                  value: {{ include "routerfleet.dbName" . | quote }}
+                - name: DB_USER
+                  value: {{ include "routerfleet.dbUser" . | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "routerfleet.dbSecretName" . }}
+                      key: password
+                - name: RETENTION_DAYS
+                  value: {{ .Values.backup.retentionDays | quote }}
+                - name: TZ
+                  value: {{ .Values.timezone | quote }}
+              volumeMounts:
+                - name: backups
+                  mountPath: /backup
+                - name: app-secrets
+                  mountPath: /app_secrets
+                  readOnly: true
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: {{ include "routerfleet.fullname" . }}-backups
+            - name: app-secrets
+              secret:
+                secretName: {{ include "routerfleet.appSecretsName" . }}
+                defaultMode: 0400
+{{- end }}

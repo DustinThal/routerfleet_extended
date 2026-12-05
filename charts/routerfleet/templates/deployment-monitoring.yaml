@@ -1,0 +1,58 @@
+{{- if .Values.monitoring.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "routerfleet.fullname" . }}-monitoring
+  labels:
+    {{- include "routerfleet.labels" . | nindent 4 }}
+    app.kubernetes.io/component: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "routerfleet.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: monitoring
+  template:
+    metadata:
+      labels:
+        {{- include "routerfleet.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: monitoring
+    spec:
+      serviceAccountName: {{ include "routerfleet.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      hostNetwork: {{ .Values.monitoring.hostNetwork }}
+      {{- if .Values.monitoring.hostNetwork }}
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: monitoring
+          image: "{{ .Values.monitoringImage.repository }}:{{ .Values.monitoringImage.tag }}"
+          imagePullPolicy: {{ .Values.monitoringImage.pullPolicy }}
+          env:
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
+          securityContext:
+            # fping opens a raw socket. If the cluster's PodSecurity policy
+            # forbids NET_RAW, run this container outside the cluster.
+            capabilities:
+              add:
+                - NET_RAW
+          resources:
+            {{- toYaml .Values.monitoring.resources | nindent 12 }}
+          volumeMounts:
+            - name: app-secrets
+              mountPath: /app_secrets
+              readOnly: true
+      volumes:
+        - name: app-secrets
+          secret:
+            secretName: {{ include "routerfleet.appSecretsName" . }}
+            defaultMode: 0400
+{{- end }}

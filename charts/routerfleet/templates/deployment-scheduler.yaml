@@ -1,0 +1,48 @@
+{{- if .Values.scheduler.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "routerfleet.fullname" . }}-scheduler
+  labels:
+    {{- include "routerfleet.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "routerfleet.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: scheduler
+  template:
+    metadata:
+      labels:
+        {{- include "routerfleet.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: scheduler
+    spec:
+      serviceAccountName: {{ include "routerfleet.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: scheduler
+          image: "{{ .Values.cronImage.repository }}:{{ .Values.cronImage.tag }}"
+          imagePullPolicy: {{ .Values.cronImage.pullPolicy }}
+          env:
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
+          resources:
+            {{- toYaml .Values.scheduler.resources | nindent 12 }}
+          volumeMounts:
+            - name: app-secrets
+              mountPath: /app_secrets
+              readOnly: true
+      volumes:
+        - name: app-secrets
+          secret:
+            secretName: {{ include "routerfleet.appSecretsName" . }}
+            defaultMode: 0400
+{{- end }}

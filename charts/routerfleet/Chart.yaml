@@ -1,0 +1,19 @@
+apiVersion: v2
+name: routerfleet
+description: RouterFleet - centralized router backup and management, with PostgreSQL, scheduler and monitoring
+type: application
+version: 0.1.0
+appVersion: "latest"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/DustinThal/routerfleet_extended
+sources:
+  - https://github.com/DustinThal/routerfleet_extended
+keywords:
+  - routerfleet
+  - router
+  - backup
+  - mikrotik
+  - django
+maintainers:
+  - name: Dustin Thal
+    url: https://github.com/DustinThal

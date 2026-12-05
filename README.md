@@ -213,6 +213,10 @@ python manage.py prune_audit_log --older-than 365 [--dry-run] [--login-history |
 
 `--older-than` is a number of days and is required, so it cannot wipe the history by accident. Without a flag both logs are pruned.
 
+### Kubernetes / Helm
+
+A Helm chart lives in [`charts/routerfleet/`](charts/routerfleet/). It deploys the application with an nginx sidecar, PostgreSQL (or an external database), the scheduler, the monitoring container and an optional backup CronJob. Start with `charts/routerfleet/values-home.yaml` for a single-node k3s, or copy `charts/routerfleet/values-company.yaml` and fill in the ingress class, storage class, registry and database details the platform provides. The chart README explains the secrets, the fixed `routerfleet` Service name and the current limitations.
+
 ### Deployment
 
 Docker images are built and published to `ghcr.io/dustinthal` by a GitHub Actions workflow on every push to `main`, and the compose files in this repository already use them. `docker compose pull` therefore picks up this fork's images, not upstream's.

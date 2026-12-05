@@ -1,0 +1,28 @@
+RouterFleet is installed as {{ include "routerfleet.fullname" . }} in namespace {{ .Release.Namespace }}.
+
+{{- $scheme := "https" }}
+{{- if eq .Values.httpsRedirectPolicy "never" }}
+{{- $scheme = "http" }}
+{{- end }}
+{{- if and .Values.ingress.enabled .Values.ingress.hosts }}
+Open: {{ $scheme }}://{{ (first .Values.ingress.hosts).host }}/
+{{- else }}
+The ingress is disabled. Forward the web service instead:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Values.internalServiceName }} 8080:{{ .Values.service.port }}
+Then open http://localhost:8080/
+{{- end }}
+
+The first administrator needs the setup token:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "routerfleet.appSecretsName" . }} -o jsonpath='{.data.setup_token}' | base64 -d
+
+IMPORTANT: back up that Secret and the media/PostgreSQL volumes together.
+The encryption_key in the Secret is what decrypts the stored router
+passwords; a database dump without it cannot restore them.
+
+{{- if and .Values.postgresql.enabled (not .Values.backup.enabled) }}
+The in-cluster database has no backup job. Set backup.enabled=true or back it
+up yourself.
+{{- end }}
+
+The scheduler and monitoring containers call http://{{ .Values.internalServiceName }}:8001.
+Do not rename that Service unless you rebuild those images.

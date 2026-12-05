@@ -1,0 +1,77 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "routerfleet.fullname" . }}-nginx
+  labels:
+    {{- include "routerfleet.labels" . | nindent 4 }}
+data:
+  default.conf: |
+    # The sidecar sits behind the ingress, so $remote_addr is the ingress pod.
+    # The client address arrives in X-Real-IP (set by ingress-nginx/Traefik);
+    # fall back to $remote_addr when the Service is reached directly.
+    map $http_x_real_ip $routerfleet_client_ip {
+        default $http_x_real_ip;
+        ""      $remote_addr;
+    }
+
+    limit_req_zone $routerfleet_client_ip zone=login:10m rate=5r/m;
+
+    # The ingress has already terminated TLS. Pass its headers on instead of
+    # overwriting them, otherwise Django sees http and the audit log records
+    # the ingress pod instead of the client.
+    map $http_x_forwarded_proto $routerfleet_forwarded_proto {
+        default $http_x_forwarded_proto;
+        ""      $scheme;
+    }
+
+    map $http_x_real_ip $routerfleet_real_ip {
+        default $http_x_real_ip;
+        ""      $remote_addr;
+    }
+
+    map $http_x_forwarded_for $routerfleet_forwarded_for {
+        default $http_x_forwarded_for;
+        ""      $remote_addr;
+    }
+
+    server {
+        listen 8080;
+        server_tokens off;
+
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "same-origin" always;
+        add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+
+        location /static/ {
+            alias /static/;
+        }
+
+        # The scheduler calls the application directly on port 8001. These
+        # endpoints are not for browsers.
+        location /cron/ {
+            return 404;
+        }
+
+        location = /healthz {
+            access_log off;
+            return 200 "ok\n";
+        }
+
+        location = /accounts/login/ {
+            limit_req zone=login burst=5 nodelay;
+            limit_req_status 429;
+            proxy_pass http://127.0.0.1:8001;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $routerfleet_real_ip;
+            proxy_set_header X-Forwarded-For $routerfleet_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $routerfleet_forwarded_proto;
+        }
+
+        location / {
+            proxy_pass http://127.0.0.1:8001;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $routerfleet_real_ip;
+            proxy_set_header X-Forwarded-For $routerfleet_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $routerfleet_forwarded_proto;
+        }
+    }
