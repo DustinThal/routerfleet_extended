@@ -8,7 +8,7 @@ Welcome to **RouterFleet** - the next step in centralized router backup and mana
 
 ## About this fork
 
-This repository is a fork of [eduardogsilva/routerfleet](https://github.com/eduardogsilva/routerfleet) (forked at `d9e2aa4`) that continues the project with the work described below. Everything RouterFleet does is still here, and the deployment and upgrade instructions in this README already point at this fork's files and images.
+This repository is a fork of [eduardogsilva/routerfleet](https://github.com/eduardogsilva/routerfleet) (forked at `d9e2aa4`) that continues the project with the work described below. Everything RouterFleet does is still here, and the deployment and upgrade instructions in this README already point at this fork's files and images. See [CHANGELOG.md](CHANGELOG.md) for what changed and when.
 
 ## Production deployment
 
@@ -227,6 +227,7 @@ Docker images are built and published to `ghcr.io/dustinthal` by a GitHub Action
 - **Mikrotik Device Compatibility:** Initial support for Mikrotik devices with plans to expand based on community feedback.
 - **Continuous Updates:** Regular updates to introduce new functionalities, performance enhancements, and bug fixes.
 - **Integration with wireguard:** Integration with [wireguard_webadmin](https://github.com/eduardogsilva/wireguard_webadmin) to easily manage WireGuard VPNs.
+- **Single sign-on:** Keycloak/OpenID Connect login with group-to-permission mapping, configured in the web interface, with the local login kept as a break-glass path.
 - **Open Source:** Dive into the code, contribute, and be a part of a growing community.
 
 ## Screenshots
