@@ -100,6 +100,27 @@ The published images are currently `linux/amd64`. An installation on a
 Raspberry Pi (arm64) needs a multi-arch build first; the build workflow has to
 add `platforms: linux/amd64,linux/arm64`.
 
+## Tested on
+
+The chart was installed and upgraded on a kubeadm v1.32.13 cluster with three
+control-plane nodes (no taints), Calico, ingress-nginx and a Ceph RBD default
+StorageClass:
+
+- install and five upgrades, including the `lookup`-kept application secret
+  (the encryption key stayed the same);
+- both PVCs and the backup PVC bound, migrations and `collectstatic` ran;
+- scheduler `/cron/` calls returned 200, monitoring recovered after the app
+  restart and fetched the (empty) router list;
+- the backup CronJob was run manually and produced the database dump and the
+  secrets archive;
+- the first administrator was created with the setup token, login and the
+  dashboard, router list, status and message-center pages returned 200;
+- ingress-nginx routed the request to the application by its configured host.
+
+The images used by that test were the published `latest` images, which predate
+the SMTP/ntfy, sorting and RouterOS 6 commits in this repository. A new image
+build is needed to see those changes in the cluster.
+
 ## Known limitations
 
 - One application replica only. Sessions are stored in the database and media

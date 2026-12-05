@@ -11,3 +11,5 @@ backups/
 containers/*/.venv
 .env
 .junie/
+kubeconfig*
+*.kubeconfig
