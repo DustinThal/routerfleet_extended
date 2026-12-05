@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     'message_center',
     'import_tool',
     'fleet_commander',
+    'sso',
     # Last, so that its ready() runs once every other app has its models, which
     # is what the audit trail watches
     'audit_log',
@@ -64,6 +65,9 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     # After the user is known, so a change can be recorded with who made it
     'audit_log.middleware.AuditContextMiddleware',
+    # Reads the SSO settings from the database and puts them into Django
+    # settings for this request, so the configuration page needs no restart.
+    'sso.middleware.OIDCSettingsMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -85,6 +89,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'django.template.context_processors.csrf',
+                'sso.context_processors.sso',
             ],
         },
     },
@@ -121,6 +126,35 @@ AUTH_PASSWORD_VALIDATORS = [
         'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
     },
 ]
+
+# Keycloak/OIDC is configured in the web interface. The middleware overwrites
+# these defaults from the database on each request; the local ModelBackend stays
+# behind it as the break-glass login.
+AUTHENTICATION_BACKENDS = [
+    'sso.backends.RouterFleetOIDCBackend',
+    'django.contrib.auth.backends.ModelBackend',
+]
+LOGIN_URL = '/accounts/login/'
+
+OIDC_RP_CLIENT_ID = ''
+OIDC_RP_CLIENT_SECRET = ''
+OIDC_OP_AUTHORIZATION_ENDPOINT = ''
+OIDC_OP_TOKEN_ENDPOINT = ''
+OIDC_OP_USER_ENDPOINT = ''
+OIDC_OP_JWKS_ENDPOINT = ''
+OIDC_RP_SIGN_ALGO = 'RS256'
+OIDC_VERIFY_SSL = True
+OIDC_RP_SCOPES = 'openid profile email groups'
+OIDC_USERNAME_CLAIM = 'preferred_username'
+OIDC_CREATE_USER = True
+OIDC_STORE_ID_TOKEN = True
+OIDC_USE_NONCE = True
+OIDC_USE_PKCE = True
+OIDC_REDIRECT_FIELD_NAME = 'next'
+OIDC_AUTHENTICATION_CALLBACK_URL = 'oidc_authentication_callback'
+OIDC_OP_LOGOUT_URL_METHOD = 'sso.logout.get_oidc_logout_url'
+LOGIN_REDIRECT_URL = '/'
+LOGOUT_REDIRECT_URL = '/accounts/login/'
 
 
 # Internationalization

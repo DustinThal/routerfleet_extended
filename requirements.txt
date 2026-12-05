@@ -10,6 +10,7 @@ django-cleanup==9.0.0
 django-crispy-forms==2.5
 gunicorn==25.1.0
 idna==3.11
+mozilla-django-oidc==5.0.2
 invoke==2.2.1
 packaging==26.0
 paramiko==4.0.0

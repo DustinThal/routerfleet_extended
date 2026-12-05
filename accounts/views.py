@@ -1,7 +1,7 @@
 import os
 
 from django.conf import settings
-from django.contrib import auth
+from django.contrib import auth, messages
 from django.contrib.auth.models import User
 from django.db import IntegrityError, connection, transaction
 from django.http import Http404
@@ -10,6 +10,8 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.http import require_POST
 
 from user_manager.models import UserAcl
+from sso.logout import get_oidc_logout_url
+from sso.models import OIDCConfiguration
 from .forms import CreateUserForm, LoginForm
 
 
@@ -128,23 +130,44 @@ def view_create_first_user(request):
 def view_login(request):
     if not User.objects.exists():
         return redirect('/accounts/create_first_user/')
+
+    configuration = OIDCConfiguration.load()
+    if request.method == 'POST' and configuration.is_ready and not configuration.local_login_enabled:
+        messages.warning(request, 'Local login is disabled. Please sign in through Keycloak.')
+        return redirect('/accounts/login/')
+
     if request.method == 'POST':
         form = LoginForm(request.POST, request=request)
         if form.is_valid():
             username = form.cleaned_data['username']
             user = User.objects.get(username=username)
-            auth.login(request, user)
+            # The local form is the break-glass path and always uses the
+            # password backend, even when the OIDC backend is configured too.
+            auth.login(request, user,
+                       backend='django.contrib.auth.backends.ModelBackend')
             return redirect('/')
     else:
         form = LoginForm(request=request)
-    return render(request, 'accounts/login.html', {'form': form})
+    return render(request, 'accounts/login.html', {
+        'form': form,
+        'oidc_config': configuration,
+    })
 
 
 @require_POST
 def view_logout(request):
     """Logging out changes state, so it is a POST with a CSRF token.
 
-    A plain link would let any page log a visitor out with an image tag.
+    A plain link would let any page log a visitor out with an image tag. For an
+    OIDC session this also ends the Keycloak session, so the next click on the
+    login button does not silently sign the same user in again.
     """
+    configuration = OIDCConfiguration.load()
+    logout_url = None
+    if configuration.is_ready and request.session.get('oidc_id_token'):
+        logout_url = get_oidc_logout_url(request)
+
     auth.logout(request)
+    if logout_url:
+        return redirect(logout_url)
     return render(request, 'accounts/logout.html')

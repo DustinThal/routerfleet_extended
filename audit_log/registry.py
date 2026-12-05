@@ -325,6 +325,17 @@ def build():
                   'wireguard_webadmin_default_user_level', 'token'],
           create=False, redact=('token',))
 
+    # The singleton row is created by the application on the first look; only
+    # the changes an administrator makes are a person's doing. The discovered
+    # endpoints are left out because they are written from the provider answer.
+    watch(apps.get_model('sso', 'OIDCConfiguration'),
+          fields=['enabled', 'issuer_url', 'client_id', 'client_secret', 'scopes',
+                  'username_claim', 'groups_claim', 'admin_group', 'manager_group',
+                  'operator_group', 'viewer_group', 'require_group',
+                  'default_user_level', 'auto_create_users', 'link_by_email',
+                  'local_login_enabled', 'verify_ssl', 'button_label'],
+          create=False, redact=('client_secret',))
+
     # A user and their level. address_link is deliberately missing: it is the
     # self-service link a person sets for themselves, not a permission.
     watch(apps.get_model(settings.AUTH_USER_MODEL),

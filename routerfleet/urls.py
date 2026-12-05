@@ -1,5 +1,5 @@
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 
 from accounts.views import view_login, view_logout, view_create_first_user
 from audit_log.views import view_login_history, view_change_log, view_change_detail
@@ -105,4 +105,5 @@ urlpatterns = [
     path('fleet_commander/command/execute_multiple/', view_run_command_multiple, name='fleet_commander_execute_multiple'),
     path('cron/create_command_jobs/', view_cron_create_command_jobs, name='cron_create_command_jobs'),
     path('cron/perform_command_tasks/', view_cron_perform_command_tasks, name='cron_perform_command_tasks'),
+    path('', include('sso.urls')),
 ]

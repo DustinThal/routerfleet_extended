@@ -164,6 +164,24 @@ Passwords are no longer stored in cleartext:
 
 The encryption key is generated automatically the first time the container starts and is kept in the `app_secrets` volume (`/app_secrets/encryption_key`). There is nothing to configure — but **do keep a copy of that volume**: without the key the stored passwords can no longer be decrypted, and you would have to enter them again.
 
+### Single sign-on with Keycloak / OpenID Connect
+
+Signing in through an OpenID Connect provider is supported without putting anything into `.env`, an image layer or the repository. A user with permission level 50 opens **SSO / Keycloak** in the sidebar, enters the realm's issuer URL, the client ID and the client secret, and saves. The page then reads `/.well-known/openid-configuration` and fills in the authorization, token, userinfo and JWKS endpoints itself; nothing has to be typed twice.
+
+The provider side needs a **confidential client** with these values:
+
+- **Valid redirect URI:** `https://<your-routerfleet-host>/oidc/callback/`
+- **Valid post logout redirect URI:** `https://<your-routerfleet-host>/accounts/login/`
+- A **group membership mapper** that puts the groups into the token, with the claim name the page expects (`groups` by default).
+
+Groups are mapped to RouterFleet permission levels: `routerfleet-admins` → 50, `routerfleet-managers` → 40, `routerfleet-operators` → 20, `routerfleet-viewers` → 10. Full Keycloak paths such as `/routerfleet-admins` work too — the last path segment is compared. A user in several groups gets the highest level; a user in none is refused unless **require group** is turned off. The same names and levels are editable on the page, so another provider and other group names work as well.
+
+The first successful login creates a local user and links it to the provider's `issuer` + `sub` pair. Later logins are matched on that pair, not on the username or the email address, so renaming an account in Keycloak does not create a second RouterFleet user. Changing a user's groups changes the local permission level on the next login.
+
+The local username/password form stays as the **break-glass path** and is on by default. It is hidden on the login page only when **local login** is turned off; the Django admin is not exposed by the container either, so turning it off really does leave SSO as the only way in. Keep it on unless you have another way back into the container (an existing session, or a shell) for the day Keycloak is unreachable. Signing out ends the Keycloak session as well (RP-initiated logout), so the next click on the SSO button asks for credentials again.
+
+The client secret is encrypted at rest with the same Fernet key as the router passwords, is never rendered in the admin or the change log (which records `(set)` / `(empty)`), and is not part of a backup of the repository — a database backup *and* the `app_secrets` volume are both required to restore it.
+
 ### Import tool
 
 A router group used in the CSV that did not exist aborted the whole import with `Router Group 'x' does not exist`. The import form now collects *every* missing group and asks about all of them at once: without the new **Create missing Router Groups automatically** checkbox the error lists each unknown group, with the box ticked the groups are created while the CSV is saved. They are created with `get_or_create`, so re-importing a CSV cannot create duplicates.

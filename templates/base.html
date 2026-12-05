@@ -163,6 +163,18 @@
                         </a>
                     </li>
 
+                    {% if can_manage_sso %}
+                    <li class="nav-item">
+                        <a href="/sso/settings/"
+                           class="nav-link {% if '/sso/' in request.path %}active{% endif %}">
+                            <i class="fas fa-key nav-icon"></i>
+                            <p>
+                                SSO / Keycloak
+                            </p>
+                        </a>
+                    </li>
+                    {% endif %}
+
                     <li class="nav-item">
                         <a href="/message_center/channel_list/" class="nav-link {% if '/message_center/' in request.path %}active{% endif %}">
                             <i class="far fa-envelope nav-icon"></i>

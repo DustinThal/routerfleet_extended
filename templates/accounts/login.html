@@ -9,6 +9,14 @@
 
     <div class="card">
       <div class="card-body register-card-body">
+        {% if oidc_config.is_ready %}
+          <a href="/sso/login/?next={{ request.GET.next|default:''|urlencode }}"
+             class="btn btn-outline-primary btn-block mb-3">
+            <i class="fas fa-key mr-1"></i>{{ oidc_config.button_label }}
+          </a>
+        {% endif %}
+
+        {% if not oidc_config.is_ready or oidc_config.local_login_enabled %}
         <form action="/accounts/login/" method="post">
             {% csrf_token %}
             <div class="input-group mb-3">
@@ -41,8 +49,11 @@
               </div>
             </div>
           </form>
-
-
+        {% elif oidc_config.is_ready %}
+          <p class="text-center text-muted mb-0">
+            Local login is disabled. Please sign in through Keycloak.
+          </p>
+        {% endif %}
 
       </div>
       <!-- /.form-box -->
@@ -52,9 +63,12 @@
 
 
 <script>
-  document.querySelector('input[name="username"]').addEventListener('input', function() {
-    this.value = this.value.toLowerCase().replace(/\s/g, '');
-  });
+  var usernameInput = document.querySelector('input[name="username"]');
+  if (usernameInput) {
+    usernameInput.addEventListener('input', function() {
+      this.value = this.value.toLowerCase().replace(/\s/g, '');
+    });
+  }
 </script>
 
   {% endblock %}
