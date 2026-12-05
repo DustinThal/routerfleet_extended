@@ -20,7 +20,13 @@ helm install routerfleet ./charts/routerfleet -f my-company-values.yaml \
 
 Before installing, change `serverAddress` and `ingress.hosts` to the name the
 installation is reached at. The application derives `ALLOWED_HOSTS` and
-`CSRF_TRUSTED_ORIGINS` from `serverAddress`.
+`CSRF_TRUSTED_ORIGINS` from `serverAddress`. If the ingress listens on a
+non-standard port (a NodePort, for example), include it in `serverAddress`
+(`routerfleet.example.com:32416`) so the CSRF origin matches; the ingress
+`host` itself must be a DNS name — Kubernetes rejects an IP address there.
+
+`serverAddress` may be `localhost:8080` together with `ingress.enabled=false`
+for a first test through `kubectl port-forward`.
 
 ## What the chart creates
 

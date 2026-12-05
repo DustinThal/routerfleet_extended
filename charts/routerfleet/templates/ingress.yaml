@@ -1,4 +1,10 @@
 {{- if .Values.ingress.enabled }}
+{{- if .Values.ingress.hosts }}
+{{- $host := (first .Values.ingress.hosts).host }}
+{{- if regexMatch "^[0-9]+(\\.[0-9]+){3}$" $host }}
+{{- fail "ingress.hosts[0].host must be a DNS name; Kubernetes rejects an IP address. Use a name in serverAddress and add it to DNS or /etc/hosts." }}
+{{- end }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

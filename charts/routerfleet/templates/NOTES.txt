@@ -4,12 +4,12 @@ RouterFleet is installed as {{ include "routerfleet.fullname" . }} in namespace 
 {{- if eq .Values.httpsRedirectPolicy "never" }}
 {{- $scheme = "http" }}
 {{- end }}
-{{- if and .Values.ingress.enabled .Values.ingress.hosts }}
-Open: {{ $scheme }}://{{ (first .Values.ingress.hosts).host }}/
+{{- if .Values.ingress.enabled }}
+Open: {{ $scheme }}://{{ .Values.serverAddress }}/
 {{- else }}
 The ingress is disabled. Forward the web service instead:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Values.internalServiceName }} 8080:{{ .Values.service.port }}
-Then open http://localhost:8080/
+Then open http://localhost:8080/ (use serverAddress localhost:8080 for this test).
 {{- end }}
 
 The first administrator needs the setup token:
