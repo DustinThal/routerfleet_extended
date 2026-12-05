@@ -123,6 +123,23 @@ The images used by that test were the published `latest` images, which predate
 the SMTP/ntfy, sorting and RouterOS 6 commits in this repository. A new image
 build is needed to see those changes in the cluster.
 
+### Upgrading from the first chart version
+
+The first chart version created the scheduler and monitoring Deployments with
+the API-defaulted `RollingUpdate`. The chart now uses `Recreate` so an upgrade
+cannot run two schedulers at once. Kubernetes keeps the defaulted
+`spec.strategy.rollingUpdate` field on those older objects, and `Recreate`
+rejects it, so an upgrade from that version needs a one-time patch:
+
+```bash
+kubectl -n <namespace> patch deployment <release>-scheduler \
+  --type=merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+kubectl -n <namespace> patch deployment <release>-monitoring \
+  --type=merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+```
+
+New installations do not need this.
+
 ## Known limitations
 
 - One application replica only. Sessions are stored in the database and media
