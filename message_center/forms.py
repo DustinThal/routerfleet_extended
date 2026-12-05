@@ -1,6 +1,8 @@
 from .models import MessageSettings, MessageChannel
 
 from django import forms
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator, validate_email
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Fieldset, Submit, Div, Field, HTML
 from datetime import datetime
@@ -97,7 +99,9 @@ class MessageChannelForm(forms.ModelForm):
     class Meta:
         model = MessageChannel
         fields = [
-            'name', 'enabled', 'channel_type', 'destination', 'token', 'status_change_offline', 'status_change_online',
+            'name', 'enabled', 'channel_type', 'destination',
+            'server', 'port', 'security', 'verify_tls', 'sender', 'username', 'token',
+            'status_change_offline', 'status_change_online',
             'backup_fail', 'daily_status_report', 'daily_backup_report'
         ]
 
@@ -106,6 +110,23 @@ class MessageChannelForm(forms.ModelForm):
         self.helper = FormHelper()
         self.helper.form_method = 'post'
         self.fields['enabled'].label = 'Channel Enabled'
+        self.fields['destination'].label = 'Destination'
+        self.fields['destination'].help_text = (
+            'ntfy: topic. Telegram: chat ID. CallMeBot: phone number. '
+            'SMTP: recipient address.')
+        self.fields['server'].label = 'Server'
+        self.fields['server'].help_text = (
+            'SMTP: host name. ntfy: optional base URL, https://ntfy.sh when empty.')
+        self.fields['port'].label = 'Port'
+        self.fields['security'].label = 'Encryption'
+        self.fields['verify_tls'].label = 'Verify TLS certificate'
+        self.fields['verify_tls'].help_text = (
+            'Turn off only for a self-signed SMTP relay.')
+        self.fields['sender'].label = 'Sender address'
+        self.fields['sender'].help_text = 'SMTP From address.'
+        self.fields['username'].label = 'Username'
+        self.fields['username'].help_text = 'SMTP or ntfy user name, when the server needs one.'
+        self.fields['token'].label = 'Token / password'
         if self.instance.pk and self.instance.token:
             self.fields['token'].widget.attrs['placeholder'] = '************'
 
@@ -139,6 +160,16 @@ class MessageChannelForm(forms.ModelForm):
                 Div(Field('destination'), css_class='col-md-6'),
                 Div(Field('token'), css_class='col-md-6'),
                 css_class='row'),
+            Div(
+                Div(Field('server'), css_class='col-md-6'),
+                Div(Field('port'), css_class='col-md-2'),
+                Div(Field('security'), css_class='col-md-4'),
+                css_class='row'),
+            Div(
+                Div(Field('sender'), css_class='col-md-4'),
+                Div(Field('username'), css_class='col-md-4'),
+                Div(Field('verify_tls'), css_class='col-md-4'),
+                css_class='row'),
             Field('confirmation'),
 
             Div(
@@ -165,8 +196,8 @@ class MessageChannelForm(forms.ModelForm):
     def clean(self):
         cleaned_data = super().clean()
         destination = cleaned_data.get('destination')
-        if destination is not None and len(destination) > 100:
-            self.add_error('destination', 'Destination must be less than 100 characters.')
+        if destination is not None and len(destination) > 254:
+            self.add_error('destination', 'Destination must be less than 255 characters.')
 
         token = cleaned_data.get('token')
         # The form shows an empty password box even when a token is stored;
@@ -176,11 +207,41 @@ class MessageChannelForm(forms.ModelForm):
             cleaned_data['token'] = token
 
         channel_type = cleaned_data.get('channel_type')
+        server = cleaned_data.get('server')
         if channel_type == 'ntfy':
             if not destination:
-                self.add_error('destination', 'ntfy.sh requires a destination (topic name).')
-            # ntfy.sh topics are public; a token makes no sense in the URL.
-            cleaned_data['token'] = ''
+                self.add_error('destination', 'ntfy requires a destination (topic name).')
+            if server:
+                try:
+                    URLValidator(schemes=['http', 'https'])(server)
+                except ValidationError:
+                    self.add_error('server', 'Enter a full http:// or https:// URL.')
+        elif channel_type == 'smtp':
+            if not server:
+                self.add_error('server', 'SMTP requires a server host name.')
+            if not destination:
+                self.add_error('destination', 'SMTP requires a recipient address.')
+            else:
+                try:
+                    validate_email(destination)
+                except ValidationError:
+                    self.add_error('destination', 'Enter a valid email address.')
+            sender = cleaned_data.get('sender')
+            if not sender:
+                self.add_error('sender', 'SMTP requires a sender address.')
+            else:
+                try:
+                    validate_email(sender)
+                except ValidationError:
+                    self.add_error('sender', 'Enter a valid email address.')
+            port = cleaned_data.get('port')
+            if port is None:
+                port = 465 if cleaned_data.get('security') == 'ssl' else 587
+                cleaned_data['port'] = port
+            if port is not None and not 1 <= port <= 65535:
+                self.add_error('port', 'Port must be between 1 and 65535.')
+            if cleaned_data.get('username') and not token:
+                self.add_error('token', 'SMTP authentication requires a password/token.')
         elif channel_type == 'callmebot' and cleaned_data.get('enabled'):
             if not token or not destination:
                 self.add_error('token', 'CallMeBot requires a token and destination.')

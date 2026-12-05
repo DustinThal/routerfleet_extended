@@ -309,7 +309,8 @@ def build():
           create=False)
 
     watch(apps.get_model('message_center', 'MessageChannel'),
-          fields=['name', 'enabled', 'channel_type', 'destination', 'token',
+          fields=['name', 'enabled', 'channel_type', 'destination', 'server',
+                  'port', 'username', 'sender', 'security', 'verify_tls', 'token',
                   'status_change_offline', 'status_change_online', 'backup_fail',
                   'daily_status_report', 'daily_backup_report'],
           create=True, redact=('token',))

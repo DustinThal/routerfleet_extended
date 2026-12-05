@@ -20,10 +20,36 @@ class MessageChannel(models.Model):
     enabled = models.BooleanField(default=True)
     channel_type = models.CharField(
         max_length=100, choices=(
-            ('callmebot', 'CallMeBot (WhatsApp)'), ('telegram', 'Telegram'), ('ntfy', 'ntfy.sh')
+            ('callmebot', 'CallMeBot (WhatsApp)'),
+            ('telegram', 'Telegram'),
+            ('ntfy', 'ntfy'),
+            ('smtp', 'Email (SMTP)'),
         )
     )
-    destination = models.CharField(max_length=100, blank=True, null=True)
+    # A topic name for ntfy, a chat id for Telegram, a phone number for
+    # CallMeBot, or the recipient address for SMTP.
+    destination = models.CharField(max_length=254, blank=True, null=True)
+
+    # SMTP needs a host, a port, a sender and usually a username; ntfy uses
+    # the server as an optional base URL (https://ntfy.sh when empty).
+    server = models.CharField(max_length=255, blank=True, null=True)
+    port = models.PositiveIntegerField(blank=True, null=True)
+    username = models.CharField(max_length=150, blank=True, null=True)
+    sender = models.CharField(max_length=254, blank=True, null=True)
+    security = models.CharField(
+        max_length=20,
+        choices=(
+            ('starttls', 'STARTTLS (usually port 587)'),
+            ('ssl', 'SSL/TLS (usually port 465)'),
+            ('none', 'No encryption'),
+        ),
+        default='starttls',
+    )
+    verify_tls = models.BooleanField(
+        default=True,
+        help_text='Verify the SMTP server certificate. Turn off only for a self-signed relay.',
+    )
+
     # Fernet ciphertext is longer than the plaintext, so this is a TextField.
     token = EncryptedTextField(blank=True, null=True)
 

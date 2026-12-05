@@ -295,20 +295,30 @@ def view_manage_message_channel(request):
         return redirect('/message_center/channel_list/')
     form_description_content = f'''
     <strong>Destination</strong>
-    <p>Destination address for the message channel. 
+    <p>Destination address for the message channel.
     <ul>
     <li>For CallMeBot, this is the phone number.</li>
     <li>For Telegram, this is the chat ID.</li>
-    <li>For ntfy.sh, this is the topic name. Consider using something <strong>very</strong> unique, like: routerfleet-{uuid.uuid4()}</li>
+    <li>For ntfy, this is the topic name. Consider using something <strong>very</strong> unique, like: routerfleet-{uuid.uuid4()}</li>
+    <li>For Email (SMTP), this is the recipient address.</li>
     </ul>
     </p>
+    <strong>Server, Port and Encryption</strong>
+    <p>For Email (SMTP), enter the SMTP host, its port and STARTTLS or SSL/TLS.
+    The certificate is verified; turn that off only for a self-signed relay.
+    For ntfy, the server is optional: leave it empty for ntfy.sh, or enter the
+    base URL of a self-hosted ntfy server (for example https://ntfy.example.com).</p>
+    <strong>Sender and Username</strong>
+    <p>For Email (SMTP), the sender is the From address and the username is the
+    optional login name. For ntfy, the username is not used.</p>
     <strong>Token</strong>
-    <p>For CallMeBot, this is the API token. For Telegram, this is the bot token. For ntfy.sh, leave this blank.</p>
+    <p>CallMeBot API token, Telegram bot token, ntfy access token, or SMTP
+    password. A stored token is kept when the field is left empty.</p>
     <strong>Status Change and Backup Fail</strong>
     <p>Enable or disable notifications for status changes and backup failures.</p>
     <strong>Daily Status and Backup Report</strong>
     <p>Enable or disable daily status and backup reports. This is a quick summary of online/offline status and backup success/failure.</p>
-    
+
     '''
 
     context = {
