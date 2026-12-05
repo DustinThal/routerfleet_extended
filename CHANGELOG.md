@@ -24,6 +24,9 @@ numbered releases yet, so the entries are grouped by date.
 
 ### Changed
 
+- The Helm chart's scheduler and monitoring deployments use `Recreate`, so an
+  upgrade cannot briefly run two schedulers (two sets of `/cron/` calls) or
+  two monitoring containers.
 - **Router list sorting** treats IPv4 addresses and `YYYY-MM-DD HH:MM:SS`
   timestamps as values, so `.2` sorts before `.100` and dates sort
   chronologically. The DataTables pages that show links keep working because

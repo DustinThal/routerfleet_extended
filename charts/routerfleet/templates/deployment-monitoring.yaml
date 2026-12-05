@@ -8,6 +8,9 @@ metadata:
     app.kubernetes.io/component: monitoring
 spec:
   replicas: 1
+  # One monitor at a time; two during an upgrade would ping and report twice.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "routerfleet.selectorLabels" . | nindent 6 }}

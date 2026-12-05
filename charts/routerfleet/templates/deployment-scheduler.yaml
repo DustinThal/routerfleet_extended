@@ -8,6 +8,10 @@ metadata:
     app.kubernetes.io/component: scheduler
 spec:
   replicas: 1
+  # Never run two schedulers at the same time: an upgrade would otherwise have
+  # the old and the new pod call the /cron/ endpoints in the same minute.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "routerfleet.selectorLabels" . | nindent 6 }}

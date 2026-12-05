@@ -106,8 +106,10 @@ The chart was installed and upgraded on a kubeadm v1.32.13 cluster with three
 control-plane nodes (no taints), Calico, ingress-nginx and a Ceph RBD default
 StorageClass:
 
-- install and five upgrades, including the `lookup`-kept application secret
-  (the encryption key stayed the same);
+- install and several upgrades, including the `lookup`-kept application
+  secret (the encryption key stayed the same); the scheduler and monitoring
+  deployments use `Recreate`, so an upgrade does not run two cron callers or
+  two monitors at once;
 - both PVCs and the backup PVC bound, migrations and `collectstatic` ran;
 - scheduler `/cron/` calls returned 200, monitoring recovered after the app
   restart and fetched the (empty) router list;
