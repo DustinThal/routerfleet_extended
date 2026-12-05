@@ -12,6 +12,9 @@ spec:
   # the old and the new pod call the /cron/ endpoints in the same minute.
   strategy:
     type: Recreate
+    # The field is defaulted by the API on older Deployments; it must be
+    # cleared when the strategy changes to Recreate.
+    rollingUpdate: null
   selector:
     matchLabels:
       {{- include "routerfleet.selectorLabels" . | nindent 6 }}

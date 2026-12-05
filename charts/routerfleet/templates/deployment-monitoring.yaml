@@ -11,6 +11,9 @@ spec:
   # One monitor at a time; two during an upgrade would ping and report twice.
   strategy:
     type: Recreate
+    # The field is defaulted by the API on older Deployments; it must be
+    # cleared when the strategy changes to Recreate.
+    rollingUpdate: null
   selector:
     matchLabels:
       {{- include "routerfleet.selectorLabels" . | nindent 6 }}
